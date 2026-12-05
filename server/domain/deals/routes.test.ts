@@ -144,6 +144,42 @@ describe("deal analysis routes", () => {
     expect(after.inputs.monthlyRentCents).toBe(3_100_00);
   });
 
+  it("accepts the inputs it hands out, so a second save after reloading works", async () => {
+    // The page loads the saved inputs, edits them, and sends them straight
+    // back. The GET once included the row's audit columns (createdAt,
+    // createdBy, updatedBy), which the strict schema refused — so every save
+    // after a reload failed, A's and therefore plan B's with it.
+    testApp = await createTestApp();
+    const user = createTestUser({ role: "manager" });
+    const p = await makeProspect(testApp, user.headers);
+    const url = `/api/properties/${p.id}/deal`;
+
+    unwrap<DealPayload>(
+      await testApp.app.inject({ method: "PUT", url, headers: user.headers, payload: body() }),
+    );
+    const loaded = unwrap<DealPayload>(await testApp.app.inject({ method: "GET", url, headers: user.headers }));
+    expect(Object.keys(loaded.inputs).sort()).toEqual(Object.keys(defaultDealInputs(0)).sort());
+
+    const res = await testApp.app.inject({
+      method: "PUT",
+      url,
+      headers: user.headers,
+      payload: {
+        ...loaded.inputs,
+        interestRatePct: 6.875,
+        termYears: 15,
+        scenario: loaded.scenario,
+        expectedVersion: loaded.version,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const saved = unwrap<DealPayload>(res);
+    expect(saved.inputs.interestRatePct).toBe(6.875);
+    expect(saved.inputs.termYears).toBe(15);
+    // The PUT's own answer is clean too, for a client that keeps it.
+    expect(Object.keys(saved.inputs).sort()).toEqual(Object.keys(defaultDealInputs(0)).sort());
+  });
+
   it("keeps the financed/cash choice across a save", async () => {
     testApp = await createTestApp();
     const user = createTestUser({ role: "manager" });

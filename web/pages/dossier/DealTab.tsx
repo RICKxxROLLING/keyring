@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiDelete, apiGet, apiPut } from "../../lib/api";
+import { ApiClientError, apiDelete, apiGet, apiPut } from "../../lib/api";
 import { useDossier } from "../../lib/dossier-context";
 import { formatCents } from "../../lib/format";
 import { Button } from "../../components/Button";
@@ -101,6 +101,10 @@ export function DealTab(): ReactElement {
         scenario,
         ...(version > 0 ? { expectedVersion: version } : {}),
       });
+      // A is saved now, whatever happens to B. Take its new version at once:
+      // left for onSuccess, a failure saving B would strand the page on A's
+      // old version, and every later save would be refused as a conflict.
+      setVersion(a.version);
       const b = planB
         ? await apiPut<VariantPayload>(`/api/properties/${propertyId}/deal/variant`, {
             label: planB.label.trim() || "Plan B",
@@ -110,8 +114,7 @@ export function DealTab(): ReactElement {
         : null;
       return { a, b };
     },
-    onSuccess: ({ a, b }) => {
-      setVersion(a.version);
+    onSuccess: ({ b }) => {
       if (b) setPlanBVersion(b.version);
       void queryClient.invalidateQueries({ queryKey: ["deal", propertyId] });
     },
@@ -1076,8 +1079,13 @@ export function DealTab(): ReactElement {
         <Button onClick={() => save.mutate()} disabled={save.isPending}>
           {save.isPending ? "Saving…" : planB ? "Save both plans" : "Save this analysis"}
         </Button>
-        <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-          {save.isSuccess
+        <span
+          role={save.isError ? "alert" : undefined}
+          style={{ fontSize: 12.5, color: save.isError ? "var(--crit)" : "var(--ink-3)" }}
+        >
+          {save.isError
+            ? saveErrorMessage(save.error)
+            : save.isSuccess
             ? "Saved."
             : version > 0
               ? "The numbers update as you type; saving keeps them for everyone."
@@ -1091,6 +1099,23 @@ export function DealTab(): ReactElement {
       </p>
     </div>
   );
+}
+
+/**
+ * Why a save did not go through, in words. Never silent: a save that fails
+ * without saying so looks exactly like one that worked until the page is
+ * reloaded and the numbers are gone.
+ */
+function saveErrorMessage(error: unknown): string {
+  if (error instanceof ApiClientError) {
+    if (error.status === 409) {
+      return `Not saved. ${error.message} Note what you changed, reload to see their version, then make your changes again.`;
+    }
+    const field = error.fields?.[0];
+    if (field?.path) return `Not saved: ${field.path} — ${field.message}`;
+    return `Not saved: ${error.message}`;
+  }
+  return "Not saved: the server could not be reached. Check your connection and try again.";
 }
 
 // -------------------------------------------------------------- the build
