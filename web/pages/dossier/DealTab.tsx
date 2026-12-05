@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiClientError, apiDelete, apiGet, apiPut } from "../../lib/api";
 import { useDossier } from "../../lib/dossier-context";
@@ -81,25 +81,41 @@ export function DealTab(): ReactElement {
   const [planB, setPlanB] = useState<PlanB | null>(null);
   const [planBVersion, setPlanBVersion] = useState(0);
   const [editing, setEditing] = useState<"a" | "b">("a");
+  const overwrite = useRef(false);
+  /**
+   * What the server holds, as last loaded or saved, to tell whether the page
+   * has changes that would be lost. The numbers recompute as you type, which
+   * makes unsaved edits look exactly like saved ones; this is what tells them
+   * apart.
+   */
+  const [baseline, setBaseline] = useState<string | null>(null);
+
+  /** Put the page on what the server holds, both plans, dropping local edits. */
+  function adopt(data: DealPayload): void {
+    setPlanA(data.inputs);
+    setScenario(data.scenario);
+    setVersion(data.version);
+    setPlanB(data.variant ? { label: data.variant.label, overrides: data.variant.overrides } : null);
+    setPlanBVersion(data.variant?.version ?? 0);
+    if (!data.variant) setEditing("a");
+    setBaseline(snapshot(data.inputs, data.scenario, data.variant));
+  }
 
   useEffect(() => {
-    if (saved.data && planA === null) {
-      setPlanA(saved.data.inputs);
-      setScenario(saved.data.scenario);
-      setVersion(saved.data.version);
-      if (saved.data.variant) {
-        setPlanB({ label: saved.data.variant.label, overrides: saved.data.variant.overrides });
-        setPlanBVersion(saved.data.variant.version);
-      }
-    }
+    if (saved.data && planA === null) adopt(saved.data);
   }, [saved.data, planA]);
 
   const save = useMutation({
-    mutationFn: async () => {
+    // Called with the snapshot of what is being sent, so that edits made while
+    // the save is in flight still count as unsaved afterwards.
+    mutationFn: async (_sent: string) => {
       const a = await apiPut<DealPayload>(`/api/properties/${propertyId}/deal`, {
         ...planA,
         scenario,
-        ...(version > 0 ? { expectedVersion: version } : {}),
+        // Always sent, 0 included: two people opening a prospect nobody has
+        // saved yet both hold version 0, and the second save must be told
+        // about the first rather than silently replace it.
+        expectedVersion: version,
       });
       // A is saved now, whatever happens to B. Take its new version at once:
       // left for onSuccess, a failure saving B would strand the page on A's
@@ -109,13 +125,14 @@ export function DealTab(): ReactElement {
         ? await apiPut<VariantPayload>(`/api/properties/${propertyId}/deal/variant`, {
             label: planB.label.trim() || "Plan B",
             overrides: planB.overrides,
-            ...(planBVersion > 0 ? { expectedVersion: planBVersion } : {}),
+            expectedVersion: planBVersion,
           })
         : null;
       return { a, b };
     },
-    onSuccess: ({ b }) => {
+    onSuccess: ({ b }, sent) => {
       if (b) setPlanBVersion(b.version);
+      setBaseline(sent);
       void queryClient.invalidateQueries({ queryKey: ["deal", propertyId] });
     },
   });
@@ -132,6 +149,51 @@ export function DealTab(): ReactElement {
       void queryClient.invalidateQueries({ queryKey: ["deal", propertyId] });
     },
   });
+
+  /**
+   * After a conflict: take what is on the server now. Their numbers replace
+   * the ones on screen.
+   */
+  async function loadLatest(): Promise<void> {
+    const { data } = await saved.refetch();
+    if (data) adopt(data);
+    save.reset();
+  }
+
+  /**
+   * After a conflict: save what is on screen over theirs. Takes the server's
+   * current versions first, so the save goes through as a deliberate
+   * overwrite, both plans together.
+   */
+  async function saveMineAnyway(): Promise<void> {
+    const { data } = await saved.refetch();
+    if (!data) return;
+    setVersion(data.version);
+    setPlanBVersion(data.variant?.version ?? 0);
+    overwrite.current = true;
+  }
+  // The versions above land on the next render; save from there, not here,
+  // or the save would still carry the stale ones.
+  useEffect(() => {
+    if (overwrite.current) {
+      overwrite.current = false;
+      save.mutate(current);
+    }
+  });
+
+  const conflict = save.error instanceof ApiClientError && save.error.status === 409;
+  const current = planA ? snapshot(planA, scenario, planB) : "";
+  const dirty = baseline !== null && current !== baseline;
+
+  // Leaving the page with unsaved numbers asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   if (saved.isLoading || !planA) return <Spinner />;
 
@@ -1066,6 +1128,10 @@ export function DealTab(): ReactElement {
       </div>
 
       <div
+        // Pinned to the bottom of the screen while there is something to save,
+        // so a change made at the top of a long page is not a scroll away from
+        // being kept.
+        className={dirty || save.isError ? "kr-savebar kr-savebar-pinned" : "kr-savebar"}
         style={{
           display: "flex",
           alignItems: "center",
@@ -1076,7 +1142,7 @@ export function DealTab(): ReactElement {
           borderTop: "1px solid var(--line)",
         }}
       >
-        <Button onClick={() => save.mutate()} disabled={save.isPending}>
+        <Button onClick={() => save.mutate(current)} disabled={save.isPending}>
           {save.isPending ? "Saving…" : planB ? "Save both plans" : "Save this analysis"}
         </Button>
         <span
@@ -1085,12 +1151,24 @@ export function DealTab(): ReactElement {
         >
           {save.isError
             ? saveErrorMessage(save.error)
+            : dirty
+            ? "Unsaved changes."
             : save.isSuccess
             ? "Saved."
             : version > 0
               ? "The numbers update as you type; saving keeps them for everyone."
               : "Nothing saved yet for this property."}
         </span>
+        {conflict && (
+          <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button type="button" variant="secondary" onClick={() => void loadLatest()}>
+              Load their numbers
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => void saveMineAnyway()}>
+              Save mine over theirs
+            </Button>
+          </span>
+        )}
       </div>
 
       <p style={{ margin: "18px 0 0", fontSize: 12.5, color: "var(--ink-3)", maxWidth: "68ch" }}>
@@ -1101,6 +1179,19 @@ export function DealTab(): ReactElement {
   );
 }
 
+/** Everything a save writes, as one comparable string. */
+function snapshot(
+  inputs: DealInputs,
+  scenario: DealScenario,
+  planB: { label: string; overrides: DealOverrides } | null,
+): string {
+  return JSON.stringify({
+    inputs,
+    scenario,
+    planB: planB ? { label: planB.label.trim() || "Plan B", overrides: planB.overrides } : null,
+  });
+}
+
 /**
  * Why a save did not go through, in words. Never silent: a save that fails
  * without saying so looks exactly like one that worked until the page is
@@ -1109,7 +1200,7 @@ export function DealTab(): ReactElement {
 function saveErrorMessage(error: unknown): string {
   if (error instanceof ApiClientError) {
     if (error.status === 409) {
-      return `Not saved. ${error.message} Note what you changed, reload to see their version, then make your changes again.`;
+      return `Not saved. ${error.message} Load their numbers (yours here are dropped), or save yours over theirs.`;
     }
     const field = error.fields?.[0];
     if (field?.path) return `Not saved: ${field.path} — ${field.message}`;

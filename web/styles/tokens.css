@@ -551,6 +551,30 @@ h1, h2, h3, .kr-display {
   font-family: var(--font-sans);
   font-size: 15px;
 }
+/* Below 16px, iOS Safari zooms the whole page in when a field is focused. */
+@media (max-width: 767px) {
+  .kr-input {
+    font-size: 16px;
+  }
+}
+
+/* The numbers tab's save row, pinned while there are unsaved changes. */
+.kr-savebar-pinned {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  background: var(--bg);
+  padding-top: 10px !important;
+  padding-bottom: 10px;
+  margin-top: 0 !important;
+}
+@media (max-width: 767px) {
+  .kr-savebar-pinned {
+    /* On top of the phone's tab bar (56px + its border), clear of the quick-add button. */
+    bottom: 57px;
+    padding-right: 76px;
+  }
+}
 .kr-input::placeholder {
   color: var(--ink-3);
 }
