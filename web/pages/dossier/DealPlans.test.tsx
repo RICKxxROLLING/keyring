@@ -16,6 +16,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { DossierPage } from "../DossierPage";
 import { DealTab } from "./DealTab";
+import { http, HttpResponse } from "msw";
+import { server } from "../../mocks/server";
 
 function renderDeal(propertyId: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -137,6 +139,62 @@ describe("plan B on the numbers tab", () => {
     const c = within(comparison());
     expect(c.getByText("Upfront repairs")).toBeInTheDocument();
     expect(c.queryByText("Purchase price")).not.toBeInTheDocument();
+  });
+});
+
+describe("saving the numbers", () => {
+  it("says so when a save is refused, instead of looking saved", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.put("/api/properties/:propertyId/deal", () =>
+        HttpResponse.json(
+          {
+            ok: false,
+            error: {
+              code: "VALIDATION_FAILED",
+              message: "Invalid request body.",
+              fields: [{ path: "termYears", message: "Too small" }],
+            },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderDeal("prp_00000002");
+    await user.click(await screen.findByRole("button", { name: "Save this analysis" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Not saved/);
+    expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+  });
+
+  it("keeps A's new version when A saves but B does not, so the next save is not a conflict", async () => {
+    const user = userEvent.setup();
+    const sentVersions: unknown[] = [];
+    let bFails = true;
+    server.use(
+      http.put("/api/properties/:propertyId/deal", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        sentVersions.push(body.expectedVersion);
+        return HttpResponse.json({ ok: true, data: { version: sentVersions.length } });
+      }),
+      http.put("/api/properties/:propertyId/deal/variant", () =>
+        bFails
+          ? HttpResponse.json(
+              { ok: false, error: { code: "INTERNAL", message: "Something went wrong." } },
+              { status: 500 },
+            )
+          : HttpResponse.json({ ok: true, data: { label: "Fourth bedroom", overrides: {}, version: 1 } }),
+      ),
+    );
+    renderDeal("prp_00000003");
+    await startPlanB(user, "Fourth bedroom");
+    await user.click(screen.getByRole("button", { name: "Save both plans" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Not saved/);
+
+    bFails = false;
+    await user.click(screen.getByRole("button", { name: "Save both plans" }));
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+    // The retry carries the version A's first save returned, not the stale one.
+    expect(sentVersions[1]).toBe(1);
   });
 });
 

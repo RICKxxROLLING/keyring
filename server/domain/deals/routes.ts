@@ -209,12 +209,21 @@ function readRow(propertyId: string): DealRow | null {
     .prepare(`SELECT * FROM property_deal_inputs WHERE property_id = ?`)
     .get(propertyId) as Record<string, unknown> | undefined;
   if (!row) return null;
-  const mapped = mapRow<DealRow & { financeCosts: unknown; utilitiesAuto: unknown }>(row);
-  // SQLite has no boolean; the column is 0/1.
+  const mapped = mapRow<Record<string, unknown>>(row);
+  // Only the analysis columns and the row's identity. The audit columns
+  // (createdAt, createdBy, updatedBy) must not ride along: the client sends the
+  // inputs it was given straight back on save, and the strict schema rejects
+  // any key it does not know — which made every save after a reload fail.
+  const picked: Record<string, unknown> = {};
+  for (const [, key] of COLUMNS) picked[key] = mapped[key];
   return {
-    ...mapped,
+    ...(picked as unknown as DealInputs & { scenario: DealScenario }),
+    // SQLite has no boolean; the column is 0/1.
     financeCosts: Boolean(mapped.financeCosts),
     utilitiesAuto: Boolean(mapped.utilitiesAuto),
+    propertyId: mapped.propertyId as string,
+    version: mapped.version as number,
+    updatedAt: mapped.updatedAt as string,
   };
 }
 
