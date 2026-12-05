@@ -28,6 +28,8 @@ import { ratesForZip } from "../../../shared/local-rates";
 import { applyOverrides, diffInputs, type DealOverrides } from "../../../shared/deal-compare";
 import { PlanComparison, PlanSwitch, type PlanB } from "./DealPlans";
 import { UtilityEstimator } from "./UtilityEstimator";
+import { LeaveGuard } from "../../components/LeaveGuard";
+import { useEntityEvents } from "../../lib/realtime";
 import { resolveUtilities } from "../../../shared/utility-estimate";
 
 interface DealPayload {
@@ -133,6 +135,7 @@ export function DealTab(): ReactElement {
     onSuccess: ({ b }, sent) => {
       if (b) setPlanBVersion(b.version);
       setBaseline(sent);
+      setRemote("none");
       void queryClient.invalidateQueries({ queryKey: ["deal", propertyId] });
     },
   });
@@ -184,6 +187,33 @@ export function DealTab(): ReactElement {
   const conflict = save.error instanceof ApiClientError && save.error.status === 409;
   const current = planA ? snapshot(planA, scenario, planB) : "";
   const dirty = baseline !== null && current !== baseline;
+
+  /*
+   * Someone else saving. Any change to this property refetches the analysis;
+   * if the server then holds a newer version than the page, the page either
+   * takes it (nothing unsaved here to lose) or says so (there is), rather than
+   * leaving it to the next save to find out.
+   */
+  const [remote, setRemote] = useState<"none" | "loaded" | "waiting">("none");
+  useEntityEvents((e) => {
+    if (e.propertyId === propertyId && e.entityType === "property") {
+      void queryClient.invalidateQueries({ queryKey: ["deal", propertyId] });
+    }
+  });
+  useEffect(() => {
+    const data = saved.data;
+    if (!data || planA === null || save.isPending) return;
+    const serverB = data.variant?.version ?? 0;
+    const newer = data.version > version || serverB > planBVersion || (serverB === 0 && planBVersion > 0);
+    if (!newer) return;
+    if (dirty) {
+      setRemote("waiting");
+    } else {
+      adopt(data);
+      setRemote("loaded");
+    }
+    // Only a new fetch should trigger this, not every keystroke.
+  }, [saved.data]);
 
   // Leaving the page with unsaved numbers asks first.
   useEffect(() => {
@@ -312,9 +342,58 @@ export function DealTab(): ReactElement {
         removing={removeB.isPending}
       />
 
+      <LeaveGuard when={dirty} what="the numbers" onSave={() => save.mutateAsync(current)} />
+
+      {remote !== "none" && (
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            marginBottom: 14,
+            padding: "10px 14px",
+            borderRadius: 12,
+            background: "var(--warn-fill)",
+            border: "1px solid var(--warn)",
+            fontSize: 13,
+          }}
+        >
+          <span style={{ flex: "1 1 220px" }}>
+            {remote === "loaded"
+              ? "Someone else just saved these numbers. You're looking at their version."
+              : "Someone else just saved these numbers. Yours here aren't saved yet."}
+          </span>
+          {remote === "waiting" && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                if (saved.data) adopt(saved.data);
+                setRemote("loaded");
+              }}
+            >
+              Load theirs (drops yours)
+            </Button>
+          )}
+          <Button type="button" variant="secondary" onClick={() => setRemote("none")}>
+            {remote === "waiting" ? "Keep mine" : "OK"}
+          </Button>
+        </div>
+      )}
+
+      {/* On a phone the answers come first and the inputs start several
+          screens down; this gets you to them, and back, in one tap. */}
+      <div className="kr-deal-jump">
+        <button type="button" className="kr-deal-jump-btn" onClick={() => jumpTo("deal-inputs")}>
+          Jump to the inputs ↓
+        </button>
+      </div>
+
       {/* Answers left of centre on desktop, first on mobile — see the note above. */}
       <div className="kr-deal-grid">
-        <div className="kr-deal-answers">
+        <div className="kr-deal-answers" id="deal-answers">
           {planB && analysisB && (
             <PlanComparison
               scenario={scenario}
@@ -599,7 +678,12 @@ export function DealTab(): ReactElement {
           </Panel>
         </div>
 
-        <div className="kr-deal-inputs">
+        <div className="kr-deal-inputs" id="deal-inputs">
+          <div className="kr-deal-jump">
+            <button type="button" className="kr-deal-jump-btn" onClick={() => jumpTo("deal-answers")}>
+              Back to the answers ↑
+            </button>
+          </div>
           {/* First, because it is what a plan B most often changes, and because
               it now sizes both the wind premium and the utility estimate. */}
           <Panel title="What you're buying">
@@ -793,9 +877,8 @@ export function DealTab(): ReactElement {
                   type="button"
                   onClick={() => set("closingCostsCents", closing.totalCents)}
                   disabled={inputs.closingCostsCents === closing.totalCents}
-                  className="kr-label"
+                  className="kr-label kr-touch-target"
                   style={{
-                    minHeight: 0,
                     padding: "4px 10px",
                     borderRadius: 999,
                     fontSize: 9,
@@ -1177,6 +1260,11 @@ export function DealTab(): ReactElement {
       </p>
     </div>
   );
+}
+
+/** Scroll a section of the tab to the top, below the sticky headers. */
+function jumpTo(id: string): void {
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 /** Everything a save writes, as one comparable string. */

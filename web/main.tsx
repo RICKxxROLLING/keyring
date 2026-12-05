@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter } from "react-router-dom";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { App } from "./App";
 import { SessionProvider } from "./lib/session";
 import { queryClient } from "./lib/query";
@@ -19,14 +19,24 @@ async function bootstrap() {
   const rootEl = document.getElementById("root");
   if (!rootEl) throw new Error("#root element missing");
 
+  // A data router, so a page can stop you leaving with unsaved work
+  // (useBlocker). The route table itself is unchanged: one splat route renders
+  // the same <Routes> it always did.
+  const router = createBrowserRouter([
+    {
+      path: "*",
+      element: (
+        <SessionProvider>
+          <App />
+        </SessionProvider>
+      ),
+    },
+  ]);
+
   createRoot(rootEl).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <SessionProvider>
-            <App />
-          </SessionProvider>
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </StrictMode>,
   );

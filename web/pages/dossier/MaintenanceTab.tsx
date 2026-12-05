@@ -102,7 +102,7 @@ export function MaintenanceTab(): ReactElement {
         <h2 className="text-lg font-bold text-slate-900">Work orders</h2>
         <span className="flex items-center gap-3">
           {/* The same open work across every property, as one drive. */}
-          <Link to="/route" className="text-sm" style={{ color: "var(--ink-2)", textDecoration: "underline" }}>
+          <Link to="/route" className="text-sm kr-touch-target" style={{ color: "var(--ink-2)", textDecoration: "underline" }}>
             Plan a route
           </Link>
           <Button onClick={() => setShowNewWo((v) => !v)}>+ Work order</Button>

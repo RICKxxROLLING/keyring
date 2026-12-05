@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useParams } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useParams } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
@@ -71,6 +71,7 @@ const PROSPECT_TABS = [
 export function DossierPage(): ReactElement {
   const { propertyId } = useParams<{ propertyId: string }>();
   const [editing, setEditing] = useState(false);
+  const onOverview = useLocation().pathname.endsWith("/overview");
   usePropertyChannel(propertyId ?? null);
 
   const dossier = useQuery({
@@ -102,7 +103,9 @@ export function DossierPage(): ReactElement {
           borderBottom: `1px solid ${hero.border(color, 0.28)}`,
         }}
       >
-        <nav className="kr-label" aria-label="Breadcrumb" style={{ marginBottom: 14 }}>
+        {/* Not on a phone: the key rail just above already says where you are,
+            and every line here pushes the tab itself further down. */}
+        <nav className="kr-label hidden sm:block" aria-label="Breadcrumb" style={{ marginBottom: 14 }}>
           <NavLink to="/" style={{ color: "var(--ink-3)" }}>
             The keyring
           </NavLink>
@@ -126,7 +129,9 @@ export function DossierPage(): ReactElement {
               <KeyGlyph color={color} size="rail" holeColor="transparent" />
             </span>
             <div style={{ minWidth: 0 }}>
-              <h1 className="kr-display kr-h-property" style={{ margin: 0 }}>
+              {/* anywhere: a name with no spaces would otherwise run under
+                  the Edit details button on a phone. */}
+              <h1 className="kr-display kr-h-property" style={{ margin: 0, overflowWrap: "anywhere" }}>
                 {property.name}
               </h1>
               <p className="kr-label" style={{ margin: "8px 0 0", fontSize: 10 }}>
@@ -202,8 +207,10 @@ export function DossierPage(): ReactElement {
       </header>
 
       {/* ----------------------------------------------------- stat strip --- */}
+      {/* On a phone only on Overview: on every other tab it stood between the
+          tabs and the tab's own content, a full screen down. */}
       <div
-        className="kr-scroll-x"
+        className={onOverview ? "kr-scroll-x" : "kr-scroll-x hidden sm:block"}
         style={{
           margin: "22px 0",
           border: "1px solid var(--line)",

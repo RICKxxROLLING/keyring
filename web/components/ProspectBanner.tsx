@@ -91,7 +91,12 @@ export function ProspectBanner({ property }: { property: PropertyView }): ReactE
         <span className="kr-label" style={{ display: "block", fontSize: 9 }}>
           {passed ? "Passed on" : "Considering"}
         </span>
-        <span style={{ display: "block", fontSize: 13, color: "var(--ink-2)", marginTop: 2 }}>
+        <span
+          // The standing explanation is dropped on a phone, where it pushed the
+          // tabs below the fold; a question being asked is always shown.
+          className={confirming || passed ? "block" : "hidden sm:block"}
+          style={{ fontSize: 13, color: "var(--ink-2)", marginTop: 2 }}
+        >
           {confirming === "pass"
             ? "Take it off the ring? Its numbers, notes and photos are kept, and you can put it back."
             : confirming === "delete"

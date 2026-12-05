@@ -29,13 +29,18 @@ export function NumericInput(props: {
   maxFractionDigits?: number;
   /** Values below this are ignored rather than pushed up. */
   min?: number;
+  /**
+   * Money: whole dollars show as "435,000", but any cents show both digits,
+   * "5,482.50" rather than "5,482.5".
+   */
+  cents?: boolean;
   suffix?: string;
   placeholder?: string;
   autoFocus?: boolean;
 }): ReactElement {
   const [draft, setDraft] = useState<string | null>(null);
 
-  const formatted = format(props.value, props.group ?? false, props.maxFractionDigits ?? 2);
+  const formatted = format(props.value, props.group ?? false, props.maxFractionDigits ?? 2, props.cents ?? false);
 
   return (
     <TextInput
@@ -78,6 +83,7 @@ export function MoneyInput(props: {
       value={props.valueCents / 100}
       onChange={(dollars) => props.onChange(Math.round(dollars * 100))}
       group
+      cents
       maxFractionDigits={2}
       min={0}
       placeholder={props.placeholder}
@@ -87,11 +93,12 @@ export function MoneyInput(props: {
 }
 
 /** What the field shows when it is not being edited. */
-function format(value: number, group: boolean, maxFractionDigits: number): string {
+function format(value: number, group: boolean, maxFractionDigits: number, cents: boolean): string {
   if (!Number.isFinite(value)) return "";
+  const hasCents = cents && Math.round(value * 100) % 100 !== 0;
   return value.toLocaleString("en-US", {
     useGrouping: group,
-    minimumFractionDigits: 0,
+    minimumFractionDigits: hasCents ? 2 : 0,
     maximumFractionDigits: maxFractionDigits,
   });
 }
