@@ -85,7 +85,9 @@ export function ProspectBanner({ property }: { property: PropertyView }): ReactE
         background: hero.tint(property.heroColor, passed ? 4 : 8),
       }}
     >
-      <span style={{ minWidth: 0, flex: 1 }}>
+      {/* A 240px basis, not 0: with flex: 1 alone the text never wrapped
+          above the buttons, and on a phone it shrank to a word per line. */}
+      <span style={{ minWidth: 0, flex: "1 1 240px" }}>
         <span className="kr-label" style={{ display: "block", fontSize: 9 }}>
           {passed ? "Passed on" : "Considering"}
         </span>

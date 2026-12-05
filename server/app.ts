@@ -24,6 +24,9 @@ export interface BuildAppOptions {
   startJobs?: boolean;
 }
 
+/** Built static files, served from dist/public; see the rate limit below. */
+const STATIC_PREFIXES = ["/assets/", "/fonts/", "/icons/"];
+
 export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const env = loadEnv();
   const db = initDb(env.DB_PATH);
@@ -92,7 +95,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     global: true,
     max: env.RATE_LIMIT_MAX,
     timeWindow: "1 minute",
-    allowList: (req) => req.url === "/healthz",
+    // Static files (the built JS, CSS, icons) are not counted: they are the
+    // same public bytes for everyone, and a limited stylesheet comes back as a
+    // JSON 429 that the browser refuses, leaving the whole app unstyled.
+    allowList: (req) =>
+      req.url === "/healthz" || STATIC_PREFIXES.some((prefix) => req.url.startsWith(prefix)),
   });
   await app.register(multipart, {
     limits: { fileSize: env.UPLOAD_MAX_BYTES, files: 1, fields: 10, parts: 12 },
