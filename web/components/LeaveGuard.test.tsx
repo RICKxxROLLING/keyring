@@ -1,9 +1,29 @@
 // web/components/LeaveGuard.test.tsx — asking before in-app navigation drops unsaved work.
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, Link, RouterProvider, MemoryRouter } from "react-router-dom";
 import { LeaveGuard } from "./LeaveGuard";
+
+/*
+ * A data router builds a fetch Request for every navigation, passing an
+ * AbortSignal. Under jsdom that signal is jsdom's, and Node 24's Request
+ * (undici) refuses any AbortSignal but its own — a test-environment clash a
+ * real browser never has. These tests navigate, so for them only, Request
+ * drops a signal it would refuse.
+ */
+const NodeRequest = globalThis.Request;
+beforeAll(() => {
+  globalThis.Request = class extends NodeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      const { signal: _signal, ...rest } = init ?? {};
+      super(input, rest);
+    }
+  } as typeof Request;
+});
+afterAll(() => {
+  globalThis.Request = NodeRequest;
+});
 
 function setup(when: boolean, onSave?: () => Promise<unknown>) {
   const router = createMemoryRouter(
