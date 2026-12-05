@@ -180,6 +180,30 @@ describe("deal analysis routes", () => {
     expect(Object.keys(saved.inputs).sort()).toEqual(Object.keys(defaultDealInputs(0)).sort());
   });
 
+  it("refuses a second first save, so two people starting at once cannot overwrite each other", async () => {
+    // Both opened a prospect nobody had saved: both hold version 0. The page
+    // sends expectedVersion 0, and the second save must hear about the first.
+    testApp = await createTestApp();
+    const user = createTestUser({ role: "manager" });
+    const p = await makeProspect(testApp, user.headers);
+    const url = `/api/properties/${p.id}/deal`;
+
+    const first = await testApp.app.inject({
+      method: "PUT",
+      url,
+      headers: user.headers,
+      payload: { ...body({ interestRatePct: 6.5 }), expectedVersion: 0 },
+    });
+    expect(first.statusCode).toBe(200);
+    const second = await testApp.app.inject({
+      method: "PUT",
+      url,
+      headers: user.headers,
+      payload: { ...body({ monthlyRentCents: 2_900_00 }), expectedVersion: 0 },
+    });
+    expect(second.statusCode).toBe(409);
+  });
+
   it("keeps the financed/cash choice across a save", async () => {
     testApp = await createTestApp();
     const user = createTestUser({ role: "manager" });

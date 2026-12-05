@@ -40,18 +40,18 @@ export function NotForProspect({ what }: { what: string }): ReactElement | null 
     >
       {/* Says something the banner above does not. Repeating "you don't own
           this one yet" a second time on the same screen reads as a glitch. */}
-      <span style={{ minWidth: 0, flex: 1 }}>
+      <span style={{ minWidth: 0, flex: "1 1 220px" }}>
         {what} is hidden from this property&apos;s tabs while it is a prospect. Still here if you
         need it — the work is over on:
       </span>
       <span style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <Link to={`${base}/projects`} style={{ fontWeight: 600 }}>
+        <Link to={`${base}/projects`} className="kr-touch-target" style={{ fontWeight: 600 }}>
           Renovation
         </Link>
-        <Link to={`${base}/diligence`} style={{ fontWeight: 600 }}>
+        <Link to={`${base}/diligence`} className="kr-touch-target" style={{ fontWeight: 600 }}>
           Diligence
         </Link>
-        <Link to={`${base}/discussion`} style={{ fontWeight: 600 }}>
+        <Link to={`${base}/discussion`} className="kr-touch-target" style={{ fontWeight: 600 }}>
           Discussion
         </Link>
       </span>

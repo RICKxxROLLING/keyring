@@ -88,7 +88,7 @@ function Panel({
         <h2 className="kr-display" style={{ margin: 0, fontSize: 18 }}>
           {title}
         </h2>
-        <Link to={to} className="kr-label" style={{ color: "var(--ink-3)", whiteSpace: "nowrap" }}>
+        <Link to={to} className="kr-label kr-touch-target" style={{ color: "var(--ink-3)", whiteSpace: "nowrap" }}>
           {linkLabel} →
         </Link>
       </div>

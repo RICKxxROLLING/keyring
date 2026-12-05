@@ -70,6 +70,18 @@ describe("MoneyInput", () => {
     expect((input as HTMLInputElement).value).toBe("435,000");
   });
 
+  it("shows both cent digits when there are cents, and none for whole dollars", () => {
+    render(<MoneyHarness />);
+    const input = screen.getByRole("textbox");
+    typeInto(input, "5482.5");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("5,482.50");
+
+    typeInto(input, "435000");
+    fireEvent.blur(input);
+    expect(input).toHaveValue("435,000");
+  });
+
   it("drops the grouping again on focus, so typing starts clean", () => {
     render(<MoneyHarness />);
     const input = screen.getByRole("textbox");

@@ -509,6 +509,22 @@ h1, h2, h3, .kr-display {
   cursor: pointer;
   min-height: 28px;
 }
+/* A finger needs about 44px; a mouse does not. On touch screens the small
+   inline actions grow to that height without changing how they look. */
+@media (pointer: coarse) {
+  .kr-quiet-action,
+  .kr-touch-target,
+  .kr-btn {
+    /* !important: some buttons set a smaller min-height inline for desktop. */
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+  .kr-touch-target {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
 .kr-quiet-action:hover:not(:disabled) {
   background: var(--panel-2);
   color: var(--ink);
@@ -550,6 +566,30 @@ h1, h2, h3, .kr-display {
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
+}
+/* Below 16px, iOS Safari zooms the whole page in when a field is focused. */
+@media (max-width: 767px) {
+  .kr-input {
+    font-size: 16px;
+  }
+}
+
+/* The numbers tab's save row, pinned while there are unsaved changes. */
+.kr-savebar-pinned {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  background: var(--bg);
+  padding-top: 10px !important;
+  padding-bottom: 10px;
+  margin-top: 0 !important;
+}
+@media (max-width: 767px) {
+  .kr-savebar-pinned {
+    /* On top of the phone's tab bar (56px + its border), clear of the quick-add button. */
+    bottom: 57px;
+    padding-right: 76px;
+  }
 }
 .kr-input::placeholder {
   color: var(--ink-3);
@@ -676,6 +716,33 @@ h1, h2, h3, .kr-display {
   .kr-deal-inputs {
     order: 2;
   }
+}
+
+/* Phone-only shortcuts between the answers and the inputs on the numbers tab. */
+.kr-deal-jump {
+  display: none;
+}
+@media (max-width: 899px) {
+  .kr-deal-jump {
+    display: flex;
+    margin-bottom: 4px;
+  }
+  #deal-answers,
+  #deal-inputs {
+    scroll-margin-top: 12px;
+  }
+}
+.kr-deal-jump-btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
 }
 
 .kr-key-strip {

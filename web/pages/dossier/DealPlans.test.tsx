@@ -198,6 +198,50 @@ describe("saving the numbers", () => {
   });
 });
 
+describe("unsaved changes", () => {
+  it("says the numbers are not kept until saved, and stops once they are", async () => {
+    const user = userEvent.setup();
+    renderDeal("prp_00000005");
+    await screen.findByRole("button", { name: "Save this analysis" });
+    expect(screen.queryByText("Unsaved changes.")).not.toBeInTheDocument();
+
+    await setMoney(user, /^Monthly rent/, "3150");
+    expect(screen.getByText("Unsaved changes.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save this analysis" }));
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+    expect(screen.queryByText("Unsaved changes.")).not.toBeInTheDocument();
+  });
+});
+
+describe("when someone else saved first", () => {
+  it("refuses the save, then saves over theirs on request", async () => {
+    const user = userEvent.setup();
+    renderDeal("prp_00000004");
+    await screen.findByRole("button", { name: "Save this analysis" });
+
+    // Someone else saves first, while this page still holds version 0.
+    const theirs = await fetch("/api/properties/prp_00000004/deal");
+    const loaded = ((await theirs.json()) as { data: { inputs: Record<string, unknown> } }).data;
+    await fetch("/api/properties/prp_00000004/deal", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...loaded.inputs, scenario: "financed", expectedVersion: 0 }),
+    });
+
+    await setMoney(user, /^Monthly rent/, "2900");
+    await user.click(screen.getByRole("button", { name: "Save this analysis" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed while you were editing/);
+
+    await user.click(screen.getByRole("button", { name: "Save mine over theirs" }));
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+    const after = await fetch("/api/properties/prp_00000004/deal");
+    const saved = ((await after.json()) as { data: { version: number; inputs: { monthlyRentCents: number } } }).data;
+    expect(saved.version).toBe(2);
+    expect(saved.inputs.monthlyRentCents).toBe(2_900_00);
+  });
+});
+
 describe("layout and utilities on the numbers tab", () => {
   it("estimates utilities from the house, and lets a tenant's bills drop out", async () => {
     const user = userEvent.setup();

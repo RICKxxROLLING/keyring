@@ -142,6 +142,7 @@ export function FilesTab(): ReactElement {
                     clicking it would open the file as well as set the cover. */}
                 {u.kind === "image" && (
                   <button
+                    className="kr-touch-target"
                     type="button"
                     disabled={setCover.isPending}
                     onClick={() =>
@@ -151,7 +152,7 @@ export function FilesTab(): ReactElement {
                       width: "100%",
                       marginTop: 4,
                       padding: "5px 8px",
-                      minHeight: 0,
+                      
                       borderRadius: 9,
                       border: "1px solid var(--line)",
                       background:

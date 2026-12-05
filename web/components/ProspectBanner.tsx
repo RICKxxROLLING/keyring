@@ -85,11 +85,18 @@ export function ProspectBanner({ property }: { property: PropertyView }): ReactE
         background: hero.tint(property.heroColor, passed ? 4 : 8),
       }}
     >
-      <span style={{ minWidth: 0, flex: 1 }}>
+      {/* A 240px basis, not 0: with flex: 1 alone the text never wrapped
+          above the buttons, and on a phone it shrank to a word per line. */}
+      <span style={{ minWidth: 0, flex: "1 1 240px" }}>
         <span className="kr-label" style={{ display: "block", fontSize: 9 }}>
           {passed ? "Passed on" : "Considering"}
         </span>
-        <span style={{ display: "block", fontSize: 13, color: "var(--ink-2)", marginTop: 2 }}>
+        <span
+          // The standing explanation is dropped on a phone, where it pushed the
+          // tabs below the fold; a question being asked is always shown.
+          className={confirming || passed ? "block" : "hidden sm:block"}
+          style={{ fontSize: 13, color: "var(--ink-2)", marginTop: 2 }}
+        >
           {confirming === "pass"
             ? "Take it off the ring? Its numbers, notes and photos are kept, and you can put it back."
             : confirming === "delete"

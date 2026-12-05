@@ -1,0 +1,32 @@
+# Lint, typecheck and test every pull request, before it merges.
+#
+# publish.yml runs the same checks, but only after a push to test or main —
+# by then a broken change is already on the branch the test server follows.
+# This runs them on the pull request itself, so a red check shows up on the
+# PR while it is still cheap to fix.
+
+name: Check
+
+on:
+  pull_request:
+    branches: [main, test]
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Lint, typecheck and test
+        run: npm run check
