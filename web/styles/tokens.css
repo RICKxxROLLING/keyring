@@ -753,3 +753,9 @@ h1, h2, h3, .kr-display {
     display: none;
   }
 }
+
+/* Rows in the More page's grouped lists: a hairline between rows, none above
+   the first, so each group reads as one card. */
+.kr-menu-group > * + * {
+  border-top: 1px solid var(--line);
+}

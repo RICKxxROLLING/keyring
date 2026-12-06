@@ -30,6 +30,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { InboxPage } from "./pages/InboxPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AdminPage } from "./pages/AdminPage";
+import { MorePage } from "./pages/MorePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import type { ReactElement } from "react";
 
@@ -54,6 +55,7 @@ export function AppRoutes(): ReactElement {
         <Route path="/search" element={<SearchPage />} />
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/more" element={<MorePage />} />
         <Route
           path="/admin"
           element={

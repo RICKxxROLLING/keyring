@@ -1,9 +1,9 @@
 import { useState, type ReactNode, type ReactElement } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { useOnlineStatus } from "../lib/offline";
 import { useConnectionState } from "../lib/realtime";
-import { BellIcon, HomeIcon, PlusIcon, RouteIcon, SearchIcon, UserIcon, WifiOffIcon } from "./icons";
+import { BellIcon, HomeIcon, MenuIcon, PlusIcon, RouteIcon, SearchIcon, WifiOffIcon } from "./icons";
 import { QuickAddSheet } from "./QuickAdd";
 import { NotificationBell } from "./NotificationBell";
 import { OfflineBanner } from "./OfflineBanner";
@@ -17,8 +17,13 @@ const NAV_ITEMS = [
   { to: "/search", label: "Search", icon: SearchIcon },
   { to: "/route", label: "Route", icon: RouteIcon },
   { to: "/inbox", label: "Inbox", icon: BellIcon },
-  { to: "/settings", label: "You", icon: UserIcon },
+  // Not straight to Settings: the rail (desktop only) is where Admin, Vendors
+  // and Log out live, so below lg this tab is the way to all of them.
+  { to: "/more", label: "More", icon: MenuIcon },
 ];
+
+/** Pages reached from More, so its tab stays lit while you are on one. */
+const MORE_PATHS = ["/more", "/settings", "/admin", "/vendors"];
 
 /**
  * The Keyring shell: the keyring on the left, content beside it.
@@ -37,6 +42,7 @@ export function AppShell(props: { children: ReactNode }): ReactElement {
   const online = useOnlineStatus();
   const connection = useConnectionState();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const isOffline = !online || connection.state === "offline";
@@ -170,8 +176,10 @@ export function AppShell(props: { children: ReactNode }): ReactElement {
         <PlusIcon width={26} height={26} />
       </button>
 
+      {/* lg, matching the rail: at md it used to vanish while the rail was
+          still hidden, leaving a portrait tablet with no navigation at all. */}
       <nav
-        className="md:hidden"
+        className="lg:hidden"
         aria-label="Primary"
         style={{
           position: "fixed",
@@ -189,7 +197,11 @@ export function AppShell(props: { children: ReactNode }): ReactElement {
               to={item.to}
               end={item.to === "/"}
               className="tap-target"
-              style={({ isActive }) => ({
+              style={({ isActive: routeActive }) => {
+                const isActive =
+                  routeActive ||
+                  (item.to === "/more" && MORE_PATHS.some((p) => pathname.startsWith(p)));
+                return {
                 flex: 1,
                 display: "flex",
                 flexDirection: "column",
@@ -201,7 +213,8 @@ export function AppShell(props: { children: ReactNode }): ReactElement {
                 fontSize: 11.5,
                 fontWeight: 600,
                 color: isActive ? "var(--ink)" : "var(--ink-3)",
-              })}
+                };
+              }}
             >
               <item.icon width={22} height={22} />
               {item.label}
@@ -212,7 +225,7 @@ export function AppShell(props: { children: ReactNode }): ReactElement {
 
       {isOffline && (
         <div
-          className="md:hidden"
+          className="lg:hidden"
           role="status"
           style={{
             position: "fixed",
