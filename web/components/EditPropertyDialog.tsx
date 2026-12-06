@@ -9,6 +9,7 @@ import { Button } from "./Button";
 import { ErrorNotice, Field, Select, TextInput } from "./Form";
 import { KeyGlyph } from "./KeyGlyph";
 import { MoneyInput, NumericInput } from "./NumericInput";
+import { RemovePropertySection } from "./RemoveProperty";
 
 const PROPERTY_TYPES: { value: PropertyType; label: string }[] = [
   { value: "single_family", label: "Single family" },
@@ -414,6 +415,8 @@ export function EditPropertyDialog(props: {
           </Button>
         </div>
       </form>
+
+      <RemovePropertySection property={p} onRemoved={props.onClose} />
     </Dialog>
   );
 }
