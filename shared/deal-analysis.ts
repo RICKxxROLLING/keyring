@@ -602,9 +602,7 @@ function levelPayment(balanceCents: number, monthlyRate: number, payments: numbe
 
 export function analyzeDeal(raw: DealInputs, scenario: DealScenario = "financed"): DealAnalysis {
   const input = expandBuild(raw);
-  const arvCents =
-    input.arvCents ??
-    Math.round(input.priceCents + input.rehabCents * ARV_MULTIPLIER[input.arvMode]);
+  const arvCents = afterRepairValue(input);
 
   const financed = runScenario(input, arvCents, true);
   const cash = runScenario(input, arvCents, false);
@@ -615,7 +613,36 @@ export function analyzeDeal(raw: DealInputs, scenario: DealScenario = "financed"
   return { financed, cash, arvCents, verdict, verdictLine, scenario };
 }
 
-function runScenario(input: DealInputs, arvCents: number, financed: boolean): ScenarioResult {
+function afterRepairValue(input: DealInputs): number {
+  return (
+    input.arvCents ??
+    Math.round(input.priceCents + input.rehabCents * ARV_MULTIPLIER[input.arvMode])
+  );
+}
+
+/**
+ * One scenario, without its IRR.
+ *
+ * The IRR is a search of its own and takes nearly all the time an analysis
+ * does. Anything that asks for hundreds of analyses at once — the solvers
+ * below, which run again on every step of a slider, and the combination
+ * search — only reads the cash flow and profit, and comes through here. Every
+ * other figure is the one analyzeDeal gives.
+ */
+export function analyzeWithoutIrr(
+  raw: DealInputs,
+  scenario: DealScenario = "financed",
+): Omit<ScenarioResult, "irrPct"> {
+  const input = expandBuild(raw);
+  return runScenario(input, afterRepairValue(input), scenario === "financed", false);
+}
+
+function runScenario(
+  input: DealInputs,
+  arvCents: number,
+  financed: boolean,
+  withIrr = true,
+): ScenarioResult {
   const { priceCents, closingCostsCents, rehabCents } = input;
 
   // How much money the deal needs up front, and what the bank lends.
@@ -719,6 +746,7 @@ function runScenario(input: DealInputs, arvCents: number, financed: boolean): Sc
     investedCents,
     financed,
     sbloc,
+    withIrr,
   });
 
   // With the line paying for all of it there is no cash of yours in the deal,
@@ -772,6 +800,7 @@ interface ProjectionBasis {
   investedCents: number;
   financed: boolean;
   sbloc: SblocYear[];
+  withIrr: boolean;
 }
 
 function project(
@@ -828,7 +857,7 @@ function project(
     years,
     netSaleProceedsCents,
     totalProfitCents: cumulative + netSaleProceedsCents - m.investedCents,
-    irr: irr(flows),
+    irr: m.withIrr ? irr(flows) : null,
   };
 }
 
@@ -924,10 +953,10 @@ export function rentNeededForCashFlow(
 ): number | null {
   // On a build the thing you set is the rent per unit, so that is what is solved for.
   const at = (rent: number): number =>
-    analyzeDeal(
+    analyzeWithoutIrr(
       input.dealKind === "build" ? { ...input, rentPerUnitCents: rent } : { ...input, monthlyRentCents: rent },
       scenario,
-    )[scenario].monthlyCashFlowCents;
+    ).monthlyCashFlowCents;
 
   let low = 0;
   let high = 1_000_000_00;
@@ -959,7 +988,7 @@ export function maxPriceForCashFlow(
   scenario: DealScenario = "financed",
 ): number | null {
   const at = (priceCents: number): number =>
-    analyzeDeal({ ...input, priceCents }, scenario)[scenario].monthlyCashFlowCents;
+    analyzeWithoutIrr({ ...input, priceCents }, scenario).monthlyCashFlowCents;
 
   let low = 0;
   let high = Math.max(input.priceCents * 4, 5_000_000_00);
