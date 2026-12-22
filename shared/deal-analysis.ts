@@ -130,8 +130,9 @@ export interface DealInputs {
   sblocOtherBalanceCents: number;
   /**
    * What the pledged investments are earning now, percent a year. Borrowing
-   * leaves them invested, where paying cash would have meant selling them; what
-   * they earn on the amount borrowed is the other side of the interest.
+   * leaves them invested, where paying cash means selling them. So what they
+   * earn is set against the interest on what is borrowed, and counts as given up
+   * on whatever is paid in cash.
    */
   sblocGrowthPct: number;
   /** What that settles to, percent a year: no portfolio keeps up a very good or bad year. */
@@ -229,6 +230,12 @@ export interface ScenarioResult {
    */
   sblocGrowthCents: number;
   sblocGrowthTenYearCents: number;
+  /**
+   * What your own cash in the deal would have earned over the ten years had it
+   * stayed invested, on the same terms: not compounded, and not in any profit
+   * here. See profitAfterForgone.
+   */
+  forgoneGrowthTenYearCents: number;
   /** Interest paid on the line over the ten years. */
   sblocInterestTenYearCents: number;
   downPaymentCents: number;
@@ -502,7 +509,9 @@ export interface BuildCosts {
 export function buildCosts(input: DealInputs): BuildCosts {
   const units = Math.max(0, Math.round(input.unitCount));
   const totalSqft = units * input.unitSqft;
-  const effectiveCostPerSqftCents = Math.round(input.buildCostPerSqftCents * storyFactor(input.stories));
+  const effectiveCostPerSqftCents = Math.round(
+    input.buildCostPerSqftCents * storyFactor(input.stories),
+  );
   const constructionCents = totalSqft * effectiveCostPerSqftCents;
   const landCents = input.priceCents;
   return {
@@ -624,7 +633,12 @@ function sblocSchedule(input: DealInputs, drawnCents: number): SblocYear[] {
       }
     }
     if (payDown && y >= input.sblocPaydownYears) balance = 0;
-    years.push({ paymentCents: paid, interestCents: interestPaid, balanceCents: balance, averageCents: owed / 12 });
+    years.push({
+      paymentCents: paid,
+      interestCents: interestPaid,
+      balanceCents: balance,
+      averageCents: owed / 12,
+    });
   }
   return years;
 }
@@ -770,7 +784,8 @@ function runScenario(
       balance -= paymentCents - interest;
     }
   }
-  const taxableCents = noiCents - firstYearInterestCents - sbloc[0]!.interestCents - depreciationCents;
+  const taxableCents =
+    noiCents - firstYearInterestCents - sbloc[0]!.interestCents - depreciationCents;
   const atcfCents = annualCashFlowCents - (taxableCents * input.taxBracketPct) / 100;
 
   const projection = project(input, {
@@ -799,6 +814,7 @@ function runScenario(
     ...growthOnLine(
       sblocGrowthPath(input),
       sbloc.map((y) => y.averageCents),
+      investedCents,
     ),
     sblocInterestTenYearCents: Math.round(sbloc.reduce((sum, y) => sum + y.interestCents, 0)),
     downPaymentCents: Math.round(downPaymentCents),
@@ -822,7 +838,11 @@ function runScenario(
     atcfCents: Math.round(atcfCents),
     depreciationCents: Math.round(depreciationCents),
     capRatePct: priceCents ? (noiCents / priceCents) * 100 : 0,
-    cashOnCashPct: allBorrowed ? null : investedCents ? (annualCashFlowCents / investedCents) * 100 : 0,
+    cashOnCashPct: allBorrowed
+      ? null
+      : investedCents
+        ? (annualCashFlowCents / investedCents) * 100
+        : 0,
     onePercentRulePct: priceCents ? (input.monthlyRentCents / priceCents) * 100 : 0,
     dscr: allDebtCents > 0 ? noiCents / allDebtCents : null,
     years: projection.years,
@@ -849,7 +869,12 @@ interface ProjectionBasis {
 function project(
   input: DealInputs,
   m: ProjectionBasis,
-): { years: YearRow[]; netSaleProceedsCents: number; totalProfitCents: number; irr: number | null } {
+): {
+  years: YearRow[];
+  netSaleProceedsCents: number;
+  totalProfitCents: number;
+  irr: number | null;
+} {
   const years: YearRow[] = [];
   let balance = m.loanCents;
   let value = m.arvCents;
@@ -894,7 +919,9 @@ function project(
 
   const last = years[years.length - 1]!;
   const netSaleProceedsCents =
-    last.valueCents * (1 - input.sellingCostPct / 100) - last.loanBalanceCents - last.sblocBalanceCents;
+    last.valueCents * (1 - input.sellingCostPct / 100) -
+    last.loanBalanceCents -
+    last.sblocBalanceCents;
   flows[flows.length - 1] = flows[flows.length - 1]! + netSaleProceedsCents;
 
   return {
@@ -965,8 +992,22 @@ export function cashFlowWithGrowth(
  * best answer. If not, does it once the growth of the investments you did not
  * have to sell is set against the line's cost? That is still a good deal, but
  * growth is not cash, so the line then says what has to be found each month.
+ *
+ * Either way the ten years also have to beat leaving your own cash invested.
  */
 export function judge(s: Judged): { verdict: Verdict; verdictLine: string } {
+  const call = judgeYearOne(s);
+  const net = profitAfterForgone(s);
+  if (net >= 0 || call.verdict === "negative" || call.verdict === "marginal") return call;
+  // Good months are not enough if the ten years end behind doing nothing.
+  const but =
+    s.totalProfitCents < 0
+      ? `But it loses ${dollars(-s.totalProfitCents / 100)} over ten years, sale included.`
+      : `But over ten years it comes out ${dollars(-net / 100)} behind leaving your money invested.`;
+  return { verdict: "marginal", verdictLine: `${call.verdictLine} ${but}` };
+}
+
+function judgeYearOne(s: Judged): { verdict: Verdict; verdictLine: string } {
   const monthly = s.monthlyCashFlowCents / 100;
   const coc = s.cashOnCashPct;
   const inCash = cashVerdict(s);
@@ -1014,7 +1055,8 @@ export function judge(s: Judged): { verdict: Verdict; verdictLine: string } {
     };
   }
   const weak: string[] = [];
-  if (s.monthlyCashFlowCents < 10_000) weak.push(`cash flow only ${dollars(monthly)}/mo (aim for $100+)`);
+  if (s.monthlyCashFlowCents < 10_000)
+    weak.push(`cash flow only ${dollars(monthly)}/mo (aim for $100+)`);
   if (coc !== null && coc < 6) weak.push(`${coc.toFixed(1)}% cash-on-cash (aim for 6%+)`);
   return { verdict: "marginal", verdictLine: weak.join(" · ") + "." };
 }
@@ -1036,25 +1078,38 @@ export function sblocGrowthPath(
   );
 }
 
-/** What those yearly returns come to on what is owed; see ScenarioResult. */
+/** What those yearly returns come to on what is owed, and on your own cash; see ScenarioResult. */
 export function growthOnLine(
   ratesPct: number[],
   owed: number[],
-): Pick<ScenarioResult, "sblocGrowthCents" | "sblocGrowthTenYearCents"> {
-  const average = ratesPct.reduce((sum, rate) => sum + rate, 0) / ratesPct.length;
+  investedCents: number,
+): Pick<
+  ScenarioResult,
+  "sblocGrowthCents" | "sblocGrowthTenYearCents" | "forgoneGrowthTenYearCents"
+> {
+  const total = ratesPct.reduce((sum, rate) => sum + rate, 0);
+  const average = total / ratesPct.length;
   return {
     sblocGrowthCents: Math.round((owed[0]! * average) / 100),
     sblocGrowthTenYearCents: Math.round(
       ratesPct.reduce((sum, rate, i) => sum + (owed[i]! * rate) / 100, 0),
     ),
+    forgoneGrowthTenYearCents: Math.round((investedCents * total) / 100),
   };
 }
 
-/** Ten-year profit with the growth of the investments not sold counted in. */
-export function profitWithGrowth(
-  s: Pick<ScenarioResult, "totalProfitCents" | "sblocGrowthTenYearCents">,
+/**
+ * Ten-year profit over and above leaving your money invested: what every
+ * ten-year comparison uses.
+ *
+ * Cash is charged the growth it gives up. The credit line gives up none, and so
+ * is not credited with growth as well: doing both would count the same growth
+ * twice whenever the two are set side by side.
+ */
+export function profitAfterForgone(
+  s: Pick<ScenarioResult, "totalProfitCents" | "forgoneGrowthTenYearCents">,
 ): number {
-  return s.totalProfitCents + s.sblocGrowthTenYearCents;
+  return s.totalProfitCents - s.forgoneGrowthTenYearCents;
 }
 
 /** The debts a losing deal's rent fails to cover, as the start of a list. */
@@ -1088,7 +1143,9 @@ export function rentNeededForCashFlow(
   // On a build the thing you set is the rent per unit, so that is what is solved for.
   const at = (rent: number): number =>
     analyzeWithoutIrr(
-      input.dealKind === "build" ? { ...input, rentPerUnitCents: rent } : { ...input, monthlyRentCents: rent },
+      input.dealKind === "build"
+        ? { ...input, rentPerUnitCents: rent }
+        : { ...input, monthlyRentCents: rent },
       scenario,
     ).monthlyCashFlowCents;
 

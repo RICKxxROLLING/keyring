@@ -5,7 +5,7 @@ import {
   analyzeWithoutIrr,
   cashFlowWithGrowth,
   defaultDealInputs,
-  profitWithGrowth,
+  profitAfterForgone,
   type DealInputs,
 } from "./deal-analysis.js";
 import { DEFAULT_SWINGS, stressTest, type Swings } from "./deal-stress.js";
@@ -38,7 +38,7 @@ describe("stressTest", () => {
         const page = analyzeDeal(input, scenario)[scenario];
         const r = stressTest(input, scenario, still);
         const cash = cashFlowWithGrowth(page);
-        const profit = profitWithGrowth(page);
+        const profit = profitAfterForgone(page);
         expect(r.typicalCashFlowCents).toBe(cash);
         expect(r.badCashFlowCents).toBe(cash);
         expect(r.typicalProfitCents).toBe(profit);
@@ -99,7 +99,7 @@ describe("the credit line in the stress test", () => {
 
   it("says nothing about a line that is not used", () => {
     expect(run().line).toBeNull();
-    expect(run({ sblocGrowthPct: 40 })).toEqual(run());
+    expect(run({ sblocRatePct: 40 })).toEqual(run());
   });
 
   it("passes more often with growth than on the rent alone", () => {
@@ -124,7 +124,7 @@ describe("the credit line in the stress test", () => {
   it("leaves rent alone out of the market's reach", () => {
     const wild = run(line, { ...DEFAULT_SWINGS, marketPts: 40 });
     expect(wild.line!.passInCashPct).toBe(run(line).line!.passInCashPct);
-    expect(wild.badProfitCents).toBeLessThan(run(line).badProfitCents);
+    expect(wild.badCashFlowCents).toBeLessThan(run(line).badCashFlowCents);
   });
 
   it("counts the futures where the lender could ask for money", () => {
@@ -134,5 +134,15 @@ describe("the credit line in the stress test", () => {
     expect(calls(50_000_000_00)).toBe(0);
     // Already past the limit, before anything falls.
     expect(calls(1_000_00)).toBe(100);
+  });
+});
+
+describe("own cash in the stress test", () => {
+  it("has to beat leaving the money invested", () => {
+    const at = (pct: number) => run({ sblocGrowthPct: pct, sblocGrowthLongRunPct: pct });
+    expect(at(20).profitFailPct).toBeGreaterThan(at(5).profitFailPct);
+    expect(at(20).passPct).toBeLessThan(at(5).passPct);
+    // The month's cash is the same either way.
+    expect(at(20).cashFlowFailPct).toBe(at(5).cashFlowFailPct);
   });
 });
