@@ -26,6 +26,8 @@ function plain(): DealInputs {
     rentGrowthPct: 0,
     expenseGrowthPct: 0,
     sellingCostPct: 0,
+    sblocGrowthPct: 0,
+    sblocGrowthLongRunPct: 0,
   };
 }
 

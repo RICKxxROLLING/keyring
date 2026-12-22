@@ -20,7 +20,7 @@ import {
   maxPriceForCashFlow,
   rentNeededForCashFlow,
   cashFlowWithGrowth,
-  profitWithGrowth,
+  profitAfterForgone,
   sblocStanding,
   type DealAnalysis,
   type DealInputs,
@@ -675,13 +675,20 @@ export function DealTab(): ReactElement {
                 note="cash flow + equity − invested"
                 tone={r.totalProfitCents >= 0 ? "ok" : "bad"}
               />
-              {onLine && (
-                <Stat
-                  label="With investment growth"
-                  value={formatCents(profitWithGrowth(r))}
-                  note={`your investments earn ${formatCents(r.sblocGrowthTenYearCents)} on what you borrowed`}
-                  tone={profitWithGrowth(r) >= 0 ? "ok" : "bad"}
-                />
+              {r.investedCents > 0 && (
+                <>
+                  <Stat
+                    label="Growth you give up"
+                    value={formatCents(r.forgoneGrowthTenYearCents)}
+                    note={`what your ${formatCents(r.investedCents)} would earn if it stayed invested`}
+                  />
+                  <Stat
+                    label="Compared with staying invested"
+                    value={formatCents(profitAfterForgone(r))}
+                    note="profit less the growth you give up"
+                    tone={profitAfterForgone(r) >= 0 ? "ok" : "bad"}
+                  />
+                </>
               )}
               <Stat
                 label="Annualised return (IRR)"
@@ -745,26 +752,18 @@ export function DealTab(): ReactElement {
               <Compare
                 title={onLine ? "Mortgage + credit line" : "Financed"}
                 r={analysis.financed}
-                // Percentage returns stop comparing once the line pays for most
-                // or all of it, so with the line on it is the profit that ranks,
-                // investment growth included: the two borrow different amounts.
-                better={
-                  onLine
-                    ? profitWithGrowth(analysis.financed) >= profitWithGrowth(analysis.cash)
-                    : (analysis.financed.irrPct ?? -Infinity) >= (analysis.cash.irrPct ?? -Infinity)
-                }
-                betterLabel={onLine ? "Higher profit" : "Higher return"}
+                // Ranked on profit after the growth given up, not on IRR: the two
+                // tie up very different amounts, and the line can leave no
+                // percentage at all.
+                better={profitAfterForgone(analysis.financed) >= profitAfterForgone(analysis.cash)}
+                betterLabel="Comes out ahead"
                 color={color}
               />
               <Compare
                 title={onLine ? "No mortgage" : "All cash"}
                 r={analysis.cash}
-                better={
-                  onLine
-                    ? profitWithGrowth(analysis.cash) > profitWithGrowth(analysis.financed)
-                    : (analysis.cash.irrPct ?? -Infinity) > (analysis.financed.irrPct ?? -Infinity)
-                }
-                betterLabel={onLine ? "Higher profit" : "Higher return"}
+                better={profitAfterForgone(analysis.cash) > profitAfterForgone(analysis.financed)}
+                betterLabel="Comes out ahead"
                 color={color}
               />
             </div>
@@ -1561,10 +1560,33 @@ function FundingPanel(props: {
           </button>
         ))}
       </div>
+      <Field
+        label="Your investments earn now (% a year)"
+        hint="How your portfolio is doing. Enter a minus if it is down. If your cash is not coming out of investments, enter 0 here and below."
+      >
+        <NumericInput
+          value={inputs.sblocGrowthPct}
+          onChange={(v) => patch({ sblocGrowthPct: Math.min(1000, Math.max(-100, v)) })}
+          maxFractionDigits={2}
+          min={-100}
+        />
+      </Field>
+      <Field
+        label="Settling to (% a year)"
+        hint="By year five. 10 is about what the S&P 500 returned a year from 1928 to 2025, dividends reinvested."
+      >
+        <NumericInput
+          value={inputs.sblocGrowthLongRunPct}
+          onChange={(v) => patch({ sblocGrowthLongRunPct: Math.min(100, v) })}
+          maxFractionDigits={2}
+          min={0}
+        />
+      </Field>
       {!onLine ? (
         <Note>
           The down payment and any closing costs or repairs not in the loan. Switch to the credit
-          line to borrow it against your investments instead of selling them.
+          line to borrow it against your investments instead of selling them. What your cash would
+          have earned if it stayed invested counts against the deal over ten years.
         </Note>
       ) : (
         <>
@@ -1606,28 +1628,6 @@ function FundingPanel(props: {
               />
             </Field>
           )}
-          <Field
-            label="Your investments earn now (% a year)"
-            hint="How your portfolio is doing. Enter a minus if it is down."
-          >
-            <NumericInput
-              value={inputs.sblocGrowthPct}
-              onChange={(v) => patch({ sblocGrowthPct: Math.min(1000, Math.max(-100, v)) })}
-              maxFractionDigits={2}
-              min={-100}
-            />
-          </Field>
-          <Field
-            label="Settling to (% a year)"
-            hint="By year five. 10 is about what the S&P 500 returned a year from 1928 to 2025, dividends reinvested."
-          >
-            <NumericInput
-              value={inputs.sblocGrowthLongRunPct}
-              onChange={(v) => patch({ sblocGrowthLongRunPct: Math.min(100, v) })}
-              maxFractionDigits={2}
-              min={0}
-            />
-          </Field>
           <Money
             label="Investments pledged"
             value={inputs.sblocPortfolioCents}
@@ -1747,7 +1747,7 @@ function CreditLinePanel(props: {
         <Stat
           label="Same deal on your own cash"
           value={`${formatCents(ownCash.monthlyCashFlowCents)}/mo`}
-          note={`${formatCents(ownCash.totalProfitCents)} 10-yr profit, against ${formatCents(profitWithGrowth(r))} on the line with growth`}
+          note={`${formatCents(profitAfterForgone(ownCash))} over ten years after the growth you would give up, against ${formatCents(profitAfterForgone(r))} on the line`}
         />
       </Grid>
       <Note>
@@ -1817,10 +1817,9 @@ function Compare(props: {
       <Derived label="Monthly cash flow" value={formatCents(r.monthlyCashFlowCents)} />
       <Derived label="Cash-on-cash" value={percent(r.cashOnCashPct)} />
       <Derived label="10-yr IRR" value={r.irrPct === null ? "—" : `${r.irrPct.toFixed(1)}%`} />
-      <Derived label="10-yr total profit" value={formatCents(r.totalProfitCents)} strong />
-      {r.sblocDrawnCents > 0 && (
-        <Derived label="With investment growth" value={formatCents(profitWithGrowth(r))} strong />
-      )}
+      <Derived label="10-yr total profit" value={formatCents(r.totalProfitCents)} />
+      <Derived label="Growth given up on your cash" value={formatCents(r.forgoneGrowthTenYearCents)} />
+      <Derived label="Profit after that" value={formatCents(profitAfterForgone(r))} strong />
     </div>
   );
 }

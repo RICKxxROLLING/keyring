@@ -1,5 +1,10 @@
 import { useState, type ReactElement, type ReactNode } from "react";
-import type { DealInputs, DealScenario, ScenarioResult } from "../../../shared/deal-analysis";
+import {
+  profitAfterForgone,
+  type DealInputs,
+  type DealScenario,
+  type ScenarioResult,
+} from "../../../shared/deal-analysis";
 import { compareScenarios, type DealOverrides } from "../../../shared/deal-compare";
 import { formatCents } from "../../lib/format";
 import { Button } from "../../components/Button";
@@ -373,7 +378,7 @@ export function PlanComparison(props: {
               <Figure
                 label="10-year profit"
                 value={signed(c.extraTotalProfitCents)}
-                note={usesLine ? "incl. sale and investment growth" : "incl. sale"}
+                note={"incl. sale, after growth given up on cash"}
                 tone={c.extraTotalProfitCents >= 0 ? "ok" : "bad"}
               />
               <Figure
@@ -426,13 +431,16 @@ export function PlanComparison(props: {
                     a={formatCents(a.totalProfitCents)}
                     b={formatCents(b.totalProfitCents)}
                   />
-                  {usesLine && (
-                    <Line
-                      label="10-year growth of investments kept"
-                      a={formatCents(a.sblocGrowthTenYearCents)}
-                      b={formatCents(b.sblocGrowthTenYearCents)}
-                    />
-                  )}
+                  <Line
+                    label="Growth given up on your cash"
+                    a={formatCents(a.forgoneGrowthTenYearCents)}
+                    b={formatCents(b.forgoneGrowthTenYearCents)}
+                  />
+                  <Line
+                    label="Profit after that"
+                    a={formatCents(profitAfterForgone(a))}
+                    b={formatCents(profitAfterForgone(b))}
+                  />
                   <Line
                     label="IRR"
                     a={a.irrPct === null ? "—" : `${a.irrPct.toFixed(1)}%`}

@@ -69,7 +69,7 @@ describe("funding the upfront money from a credit line", () => {
     await setValue(user, /^Settling to/, "4");
     expect(panel).toHaveTextContent(/which does not cover the line's/);
     const stress = screen.getByRole("heading", { name: "Stress test" }).closest("section")!;
-    expect(stress).toHaveTextContent(/starts at the -10% a year they earn now, settles to 4%/);
+    expect(stress).toHaveTextContent(/start at the -10% a year they earn now, settle to 4%/);
   });
 
   it("gives the sliders a color above green when the rent pays the line too", async () => {
@@ -82,6 +82,20 @@ describe("funding the upfront money from a credit line", () => {
     await setValue(user, /^Monthly rent/, "4200");
     const zones = screen.getByRole("slider", { name: "Slide the monthly rent" }).parentElement!;
     expect(zones).toHaveTextContent(/Profitable with growth \$.*Rent pays the line too from \$/);
+  });
+
+  it("charges own cash for the growth it gives up", async () => {
+    const user = userEvent.setup();
+    renderDeal();
+    const now = await screen.findByLabelText(/^Your investments earn now/);
+    expect(now).toBeInTheDocument();
+    const panel = screen.getByRole("heading", { name: /^Ten years/ }).closest("section")!;
+    const compared = (): string => within(panel).getByText("Compared with staying invested").parentElement!.textContent!;
+    const before = compared();
+    await setValue(user, /^Settling to/, "20");
+    expect(compared()).not.toBe(before);
+    await user.click(screen.getByRole("button", { name: "Credit line (SBLOC)" }));
+    expect(within(panel).queryByText("Growth you give up")).not.toBeInTheDocument();
   });
 
   it("saves the line's terms with the analysis", async () => {

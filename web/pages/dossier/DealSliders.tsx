@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactElement } from "react";
 import {
   cashFlowWithGrowth,
-  profitWithGrowth,
+  profitAfterForgone,
   type DealInputs,
   type DealScenario,
   type ScenarioResult,
@@ -285,7 +285,7 @@ export function NumberSliders(props: {
 
       {/* Repeated from further down so the answer moves next to the thumb that
           is moving it, on a phone above all. */}
-      <div style={{ display: "grid", gap: 8, gridTemplateColumns: `repeat(${onLine ? 2 : 3}, minmax(0, 1fr))`, marginTop: 14 }}>
+      <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(2, minmax(0, 1fr))", marginTop: 14 }}>
         <Live label={onLine ? "Cash flow/mo, line paid" : "Cash flow/mo"} value={whole(r.monthlyCashFlowCents)} good={r.monthlyCashFlowCents >= 0} />
         {onLine && (
           <Live
@@ -299,10 +299,13 @@ export function NumberSliders(props: {
           value={r.cashOnCashPct === null ? "—" : `${r.cashOnCashPct.toFixed(1)}%`}
           good={r.cashOnCashPct === null ? undefined : r.cashOnCashPct >= 0}
         />
+        {!onLine && (
+          <Live label="10-yr profit" value={whole(r.totalProfitCents)} good={r.totalProfitCents >= 0} />
+        )}
         <Live
-          label={onLine ? "10-yr profit, with growth" : "10-yr profit"}
-          value={whole(profitWithGrowth(r))}
-          good={profitWithGrowth(r) >= 0}
+          label={r.investedCents > 0 ? "10-yr profit vs staying invested" : "10-yr profit"}
+          value={whole(profitAfterForgone(r))}
+          good={profitAfterForgone(r) >= 0}
         />
       </div>
 
@@ -320,6 +323,10 @@ export function NumberSliders(props: {
         {onLine
           ? "Blue is best: the rent pays the credit line and still leaves $100 a month and 6% cash-on-cash. Green gets there once your investments' growth is counted against the line, so some of the payment may come out of your pocket. Amber covers itself with growth but misses one of those. Red loses money even with growth."
           : "Green is profitable: $100 a month or more and 6% cash-on-cash. Amber is tight: it covers itself but misses one of those. Red loses money each month."}{" "}
+        {r.investedCents > 0
+          ? `${onLine ? "Blue and green also have" : "Green also has"} to beat leaving your cash invested for ten years. `
+          : ""}
+       
         Each bar assumes the other
         numbers stay put, so the colors shift as you drag. Nothing is kept until you save.
         {isBuild || inputs.arvCents !== null

@@ -11,6 +11,7 @@ import {
   analyzeDeal,
   defaultDealInputs,
   maxPriceForCashFlow,
+  profitAfterForgone,
   rentNeededForCashFlow,
   sblocGrowthPath,
   sblocStanding,
@@ -40,22 +41,17 @@ function deal(over: Partial<DealInputs> = {}): DealInputs {
     rentGrowthPct: 0,
     expenseGrowthPct: 0,
     sellingCostPct: 0,
+    // The investments earn nothing unless a test says so, to leave the
+    // property's own numbers.
+    sblocGrowthPct: 0,
+    sblocGrowthLongRunPct: 0,
     ...over,
   };
 }
 
-/**
- * The same deal with the $60,000 down payment on an 8% line. The investments
- * kept earn nothing unless a test says so, to leave the property's own numbers.
- */
+/** The same deal with the $60,000 down payment on an 8% line. */
 function onLine(over: Partial<DealInputs> = {}): DealInputs {
-  return deal({
-    upfrontFunding: "sbloc",
-    sblocRatePct: 8,
-    sblocGrowthPct: 0,
-    sblocGrowthLongRunPct: 0,
-    ...over,
-  });
+  return deal({ upfrontFunding: "sbloc", sblocRatePct: 8, ...over });
 }
 
 describe("upfront money on the credit line", () => {
@@ -264,11 +260,63 @@ describe("the growth of the investments not sold", () => {
   });
 
   it("decides the line against your own cash", () => {
-    const own = analyzeDeal(deal()).financed;
-    const against = (pct: number) => compareScenarios(own, analyzeDeal(grows(pct)).financed);
+    const own = (pct: number) =>
+      analyzeDeal(deal({ sblocGrowthPct: pct, sblocGrowthLongRunPct: pct })).financed;
+    const against = (pct: number) => compareScenarios(own(pct), analyzeDeal(grows(pct)).financed);
     // 10% earned against 8% paid on 60,000, for ten years.
     expect(against(10).extraTotalProfitCents).toBeCloseTo(12_000_00, -2);
     expect(against(10).verdict).toBe("b_better");
     expect(against(5).verdict).toBe("a_better");
+  });
+});
+
+describe("the growth given up by paying cash", () => {
+  const rate = (pct: number, over: Partial<DealInputs> = {}): DealInputs =>
+    deal({ sblocGrowthPct: pct, sblocGrowthLongRunPct: pct, ...over });
+
+  it("is what the cash would have earned, kept out of the profit itself", () => {
+    const r = analyzeDeal(rate(10)).financed;
+    // 10% of 60,000 for ten years.
+    expect(r.forgoneGrowthTenYearCents).toBe(60_000_00);
+    expect(profitAfterForgone(r)).toBe(r.totalProfitCents - 60_000_00);
+    expect(r.totalProfitCents).toBe(analyzeDeal(rate(0)).financed.totalProfitCents);
+    expect(r.cashOnCashPct).toBe(analyzeDeal(rate(0)).financed.cashOnCashPct);
+  });
+
+  it("follows the share that is yours, and is nothing on the line", () => {
+    const line = (share: number) =>
+      analyzeDeal(rate(10, { upfrontFunding: "sbloc", sblocSharePct: share })).financed;
+    expect(line(100).forgoneGrowthTenYearCents).toBe(0);
+    expect(line(75).forgoneGrowthTenYearCents).toBe(15_000_00);
+  });
+
+  it("counts the growth once between cash and the line: growth less interest", () => {
+    const own = analyzeDeal(rate(10)).financed;
+    const line = analyzeDeal(rate(10, { upfrontFunding: "sbloc", sblocRatePct: 8 })).financed;
+    expect(profitAfterForgone(line) - profitAfterForgone(own)).toBeCloseTo(60_000_00 - 48_000_00, -2);
+  });
+
+  it("counts against a plan that ties up more cash", () => {
+    // 40,000 more in for 300 a month: 36,000 back, and nothing added to the value.
+    const more = { rehabCents: 40_000_00, monthlyRentCents: 2_800_00, arvCents: 340_000_00 };
+    const against = (pct: number) =>
+      compareScenarios(
+        analyzeDeal(rate(pct, { arvCents: 340_000_00 })).financed,
+        analyzeDeal(rate(pct, more)).financed,
+      ).extraTotalProfitCents;
+    expect(against(0) - against(10)).toBe(40_000_00);
+  });
+
+  it("takes a deal out of green when leaving the money invested would do better", () => {
+    expect(analyzeDeal(rate(10)).verdict).toBe("profitable");
+    const a = analyzeDeal(rate(25));
+    expect(a.verdict).toBe("marginal");
+    expect(a.verdictLine).toMatch(/cash-on-cash\. But over ten years it comes out \$[\d,]+ behind leaving your money invested\./);
+    // Still what it was in every other way, and a losing deal stays a losing one.
+    expect(analyzeDeal(rate(25, { monthlyRentCents: 1_000_00 })).verdict).toBe("negative");
+  });
+
+  it("says when the ten years lose money outright", () => {
+    expect(analyzeDeal(rate(0, { appreciationPct: -12 })).verdictLine).toMatch(/But it loses \$[\d,]+ over ten years/);
   });
 });
