@@ -625,8 +625,9 @@ function afterRepairValue(input: DealInputs): number {
  *
  * The IRR is a search of its own and takes nearly all the time an analysis
  * does. Anything that asks for hundreds of analyses at once — the solvers
- * below, which run again on every step of a slider, and the combination
- * search — only reads the cash flow and profit, and comes through here. Every
+ * below, the slider zones and the stress test, which all run again on every
+ * step of a slider — only reads the cash flow and profit, and comes through
+ * here. Every
  * other figure is the one analyzeDeal gives.
  */
 export function analyzeWithoutIrr(
@@ -894,7 +895,7 @@ export function irr(flows: number[]): number | null {
  * and 6% cash-on-cash. They are deliberately modest — this is a "does it clear
  * the bar at all" test, not a ranking.
  */
-function judge(s: ScenarioResult): { verdict: Verdict; verdictLine: string } {
+export function judge(s: Omit<ScenarioResult, "irrPct">): { verdict: Verdict; verdictLine: string } {
   const monthly = s.monthlyCashFlowCents / 100;
   // None of your cash in means there is nothing for the 6% test to measure;
   // the cash flow, already net of what the line costs, is the whole test.
@@ -924,7 +925,7 @@ function judge(s: ScenarioResult): { verdict: Verdict; verdictLine: string } {
 }
 
 /** The debts a losing deal's rent fails to cover, as the start of a list. */
-function owed(s: ScenarioResult): string {
+function owed(s: Omit<ScenarioResult, "irrPct">): string {
   if (s.sblocPaymentCents <= 0) return "the mortgage and ";
   return s.debtServiceCents > 0 ? "the mortgage, the credit line and " : "the credit line and ";
 }

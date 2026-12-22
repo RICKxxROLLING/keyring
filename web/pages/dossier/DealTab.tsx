@@ -30,7 +30,8 @@ import {
 import { ratesForZip } from "../../../shared/local-rates";
 import { applyOverrides, diffInputs, type DealOverrides } from "../../../shared/deal-compare";
 import { Derived, Grid, Money, Note, Panel, Stat, Td, Th } from "./DealFurniture";
-import { ComboFinder, NumberSliders } from "./DealCombos";
+import { NumberSliders } from "./DealSliders";
+import { StressTest } from "./DealStress";
 import { PlanComparison, PlanSwitch, type PlanB } from "./DealPlans";
 import { UtilityEstimator } from "./UtilityEstimator";
 import { LeaveGuard } from "../../components/LeaveGuard";
@@ -489,6 +490,7 @@ export function DealTab(): ReactElement {
 
           <NumberSliders
             inputs={inputs}
+            priced={priced}
             saved={savedInputs}
             scenario={scenario}
             r={r}
@@ -496,14 +498,7 @@ export function DealTab(): ReactElement {
             patch={patch}
           />
 
-          <ComboFinder
-            // A plan has its own price and rent, so its own ranges and result.
-            key={editingB ? "b" : "a"}
-            inputs={priced}
-            scenario={scenario}
-            analysis={analysis}
-            patch={patch}
-          />
+          <StressTest inputs={priced} scenario={scenario} />
 
           {isBuild && units && (
             <UnitsPanel
