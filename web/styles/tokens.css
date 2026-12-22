@@ -721,9 +721,11 @@ h1, h2, h3, .kr-display {
 /* A slider on the numbers tab. Tall enough to grab with a thumb, and a sideways
    drag moves it while an up-and-down one still scrolls the page. */
 .kr-slider {
-  /* Set inline: the property's colour, and how far along the thumb is. */
+  /* Set inline: the property's colour, and a track coloured by verdict. */
   --slider-color: var(--ink-3);
-  --slider-at: 0%;
+  --slider-track: var(--line);
+  /* Across, border included, in both engines. The track's colours line up by it. */
+  --slider-thumb: 24px;
   -webkit-appearance: none;
   appearance: none;
   display: block;
@@ -738,37 +740,31 @@ h1, h2, h3, .kr-display {
    near-black for some property colours. The two engines need separate rules:
    one selector either does not know voids the whole list. */
 .kr-slider::-webkit-slider-runnable-track {
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--slider-color) var(--slider-at),
-    var(--line) var(--slider-at)
-  );
+  background: var(--slider-track);
 }
 .kr-slider::-moz-range-track {
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--slider-color) var(--slider-at),
-    var(--line) var(--slider-at)
-  );
+  background: var(--slider-track);
 }
 .kr-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 24px;
-  height: 24px;
-  margin-top: -9px;
+  box-sizing: border-box;
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: -8px;
   border-radius: 999px;
   border: 3px solid var(--panel);
   background: var(--slider-color);
   box-shadow: 0 0 0 1px var(--ink-3);
 }
 .kr-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  box-sizing: border-box;
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
   border-radius: 999px;
   border: 3px solid var(--panel);
   background: var(--slider-color);

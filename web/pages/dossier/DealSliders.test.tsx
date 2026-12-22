@@ -1,4 +1,4 @@
-// web/pages/dossier/DealCombos.test.tsx — the sliders and the combination finder.
+// web/pages/dossier/DealSliders.test.tsx — the sliders and the stress test.
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -77,53 +77,68 @@ describe("the sliders", () => {
     expect(slider("Slide the down payment").value).not.toBe("45");
   });
 
+  it("say where the deal works, and shift as another number moves", async () => {
+    const user = userEvent.setup();
+    renderDeal();
+    await screen.findByRole("slider", { name: "Slide the purchase price" });
+    await setValue(user, /^Purchase price/, "300000");
+    await setValue(user, /^Monthly rent/, "4200");
+    const zones = (): string => slider("Slide the purchase price").parentElement!.textContent!;
+    const before = zones();
+    expect(before).toMatch(/Loses money from \$/);
+    slide("Slide the monthly rent", 5_000_00);
+    expect(zones()).not.toBe(before);
+  });
+
   it("have no down payment to slide without a mortgage", async () => {
     const user = userEvent.setup();
     renderDeal();
     await user.click(await screen.findByRole("button", { name: "All cash" }));
     expect(slider("Slide the down payment")).toBeDisabled();
+    expect(slider("Slide the down payment").parentElement).not.toHaveTextContent(/Profitable|Tight|Loses money/);
   });
 });
 
-describe("the combination finder", () => {
+describe("the stress test", () => {
+  const panel = (): HTMLElement => screen.getByRole("heading", { name: "Stress test" }).closest("section")!;
+  const rate = (): number => Number(/in (\d+)% of/.exec(panel().textContent!)![1]);
+
   async function open(user: User): Promise<void> {
-    await screen.findByRole("slider", { name: "Slide the purchase price" });
-    await setValue(user, /^Purchase price/, "400000");
-    await setValue(user, /^Monthly rent/, "4200");
-    await user.click(screen.getByRole("button", { name: "Set it up" }));
+    await screen.findByRole("heading", { name: "Stress test" });
+    await setValue(user, /^Purchase price/, "300000");
+    await setValue(user, /^Monthly rent/, "4600");
   }
 
-  it("finds a combination and puts it on the page, then notices later changes", async () => {
+  it("passes a sound deal and fails it as the sliders ruin it", async () => {
     const user = userEvent.setup();
     renderDeal();
     await open(user);
-    expect(screen.getByLabelText("Price from")).toHaveValue("360,000");
-    await user.click(screen.getByRole("button", { name: "Find the best" }));
-
-    expect(await screen.findByText(/^Best: \$360,000, .*down, renting at/, {}, { timeout: 12_000 })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Use this combination" }));
-    expect(screen.getByLabelText(/^Purchase price/)).toHaveValue("360,000");
-    // Using it is not a change to what it was worked out from.
-    expect(screen.queryByText(/changed since this ran/)).not.toBeInTheDocument();
-
-    await setValue(user, /^Vacancy rate/, "20");
-    expect(screen.getByText(/changed since this ran/)).toBeInTheDocument();
+    expect(within(panel()).getByText("Pass")).toBeInTheDocument();
+    const before = rate();
+    slide("Slide the monthly rent", 3_000_00);
+    expect(within(panel()).getByText("Fail")).toBeInTheDocument();
+    expect(rate()).toBeLessThan(before);
   });
 
-  it("says when the money up front rules everything out", async () => {
+  it("lets the bar and the swings be changed", async () => {
     const user = userEvent.setup();
     renderDeal();
     await open(user);
-    await setValue(user, "Most money up front (0 = no limit)", "5000");
-    await user.click(screen.getByRole("button", { name: "Find the best" }));
-    expect(await screen.findByText(/needs more money up front than your limit/)).toBeInTheDocument();
+    const before = rate();
+    await setValue(user, "Least cash flow that counts / mo", "5000");
+    expect(within(panel()).getByText("Fail")).toBeInTheDocument();
+    await setValue(user, "Must pass this often (%)", "0");
+    expect(within(panel()).getByText("Pass")).toBeInTheDocument();
+    await setValue(user, "Least cash flow that counts / mo", "0");
+    await setValue(user, "Rent (±%)", "60");
+    expect(rate()).toBeLessThan(before);
   });
 
-  it("does not offer a return on cash when the credit line pays for all of it", async () => {
+  it("asks for a price and rent before judging anything", async () => {
     const user = userEvent.setup();
     renderDeal();
     await open(user);
-    await user.click(screen.getByRole("button", { name: "Credit line (SBLOC)" }));
-    expect(screen.getByRole("option", { name: /Highest return on your cash/ })).toBeDisabled();
+    await setValue(user, /^Monthly rent/, "0");
+    expect(within(panel()).getByText(/Enter a price and a rent/)).toBeInTheDocument();
   });
 });
