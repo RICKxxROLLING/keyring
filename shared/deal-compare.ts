@@ -42,6 +42,14 @@ export type ComparisonVerdict = "b_better" | "a_better" | "even";
 export interface DealComparison {
   /** Extra cash B needs up front. Negative when B needs less. */
   extraInvestedCents: number;
+  /** Extra drawn on the securities-backed line. Negative when B draws less. */
+  extraSblocCents: number;
+  /**
+   * Extra money B needs up front from both together. What the payback and the
+   * return on the extra are measured on: money borrowed on the line still has
+   * to be earned back, so leaving it out would call any plan it pays for free.
+   */
+  extraUpfrontCents: number;
   extraMonthlyCashFlowCents: number;
   extraAnnualCashFlowCents: number;
   /** Difference in ten-year profit, sale included. The headline. */
@@ -72,16 +80,18 @@ const EVEN_WITHIN_CENTS = 1_000_00;
 
 export function compareScenarios(a: ScenarioResult, b: ScenarioResult): DealComparison {
   const extraInvestedCents = b.investedCents - a.investedCents;
+  const extraSblocCents = b.sblocDrawnCents - a.sblocDrawnCents;
+  const extraUpfrontCents = b.upfrontCapitalCents - a.upfrontCapitalCents;
   const extraAnnualCashFlowCents = b.annualCashFlowCents - a.annualCashFlowCents;
   const extraMonthlyCashFlowCents = b.monthlyCashFlowCents - a.monthlyCashFlowCents;
   const extraTotalProfitCents = b.totalProfitCents - a.totalProfitCents;
 
   const irrDeltaPts = a.irrPct !== null && b.irrPct !== null ? b.irrPct - a.irrPct : null;
 
-  const paybackYears = payback(a, b, extraInvestedCents);
+  const paybackYears = payback(a, b, extraUpfrontCents);
 
   const returnOnExtraPct =
-    extraInvestedCents > 0 ? (extraAnnualCashFlowCents / extraInvestedCents) * 100 : null;
+    extraUpfrontCents > 0 ? (extraAnnualCashFlowCents / extraUpfrontCents) * 100 : null;
 
   let verdict: ComparisonVerdict;
   if (Math.abs(extraTotalProfitCents) < EVEN_WITHIN_CENTS) verdict = "even";
@@ -89,6 +99,8 @@ export function compareScenarios(a: ScenarioResult, b: ScenarioResult): DealComp
 
   return {
     extraInvestedCents,
+    extraSblocCents,
+    extraUpfrontCents,
     extraMonthlyCashFlowCents,
     extraAnnualCashFlowCents,
     extraTotalProfitCents,
@@ -96,7 +108,11 @@ export function compareScenarios(a: ScenarioResult, b: ScenarioResult): DealComp
     paybackYears,
     returnOnExtraPct,
     verdict,
-    verdictLine: verdictLine(verdict, extraTotalProfitCents, paybackYears, extraInvestedCents),
+    verdictLine: verdictLine(verdict, extraTotalProfitCents, paybackYears, {
+      upfront: extraUpfrontCents,
+      invested: extraInvestedCents,
+      sbloc: extraSblocCents,
+    }),
   };
 }
 
@@ -111,19 +127,29 @@ export function compareScenarios(a: ScenarioResult, b: ScenarioResult): DealComp
  * renovation "pay back" in year ten through resale value, which answers a
  * different question from the one being asked — how long the extra money is
  * tied up before the extra rent has returned it.
+ *
+ * Principal paid off the credit line counts as recovered. It has left the cash
+ * flow, but it went toward the very money being repaid.
  */
 function payback(a: ScenarioResult, b: ScenarioResult, extraInvested: number): number | null {
   if (extraInvested <= 0) return 0;
   let recovered = 0;
   const years = Math.min(a.years.length, b.years.length);
   for (let i = 0; i < years; i += 1) {
-    const extra = b.years[i]!.cashFlowCents - a.years[i]!.cashFlowCents;
+    const extra =
+      b.years[i]!.cashFlowCents + linePaidOff(b, i) - (a.years[i]!.cashFlowCents + linePaidOff(a, i));
     if (extra > 0 && recovered + extra >= extraInvested) {
       return i + (extraInvested - recovered) / extra;
     }
     recovered += extra;
   }
   return null;
+}
+
+/** Principal paid off the credit line during year i (from 0). */
+function linePaidOff(r: ScenarioResult, i: number): number {
+  const before = i === 0 ? r.sblocDrawnCents : r.years[i - 1]!.sblocBalanceCents;
+  return before - r.years[i]!.sblocBalanceCents;
 }
 
 function money(cents: number): string {
@@ -135,19 +161,26 @@ function verdictLine(
   verdict: ComparisonVerdict,
   extraProfit: number,
   paybackYears: number | null,
-  extraInvested: number,
+  extra: { upfront: number; invested: number; sbloc: number },
 ): string {
   if (verdict === "even") {
     return "The two plans come out within $1,000 of each other over ten years.";
   }
   if (verdict === "b_better") {
     const tail =
-      extraInvested <= 0
-        ? " and needs no extra cash up front."
+      extra.upfront <= 0
+        ? extra.sbloc > 0 && extra.invested < 0
+          ? `, with ${money(extra.invested)} less of your own cash in.`
+          : extra.invested > 0
+            ? `, with ${money(extra.invested)} more of your own cash in.`
+            : " and needs no extra cash up front."
         : paybackYears === null
           ? ", mostly through resale value — the extra rent alone does not repay the extra cost within ten years."
           : `, and the extra rent repays the extra cost in ${paybackYears.toFixed(1)} years.`;
     return `B earns ${money(extraProfit)} more over ten years${tail}`;
+  }
+  if (extra.upfront <= 0 && extra.sbloc > 0) {
+    return `A earns ${money(extraProfit)} more over ten years — B borrows ${money(extra.sbloc)} more on the credit line and pays interest on it.`;
   }
   return `A earns ${money(extraProfit)} more over ten years — B's extra cost is not repaid by what it adds.`;
 }

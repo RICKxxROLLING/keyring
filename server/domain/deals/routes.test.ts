@@ -372,3 +372,50 @@ describe("deal analysis routes", () => {
     expect(tooTall.statusCode).toBe(422);
   });
 });
+
+describe("the credit line on a saved deal", () => {
+  it("round-trips on plan A and as plan B's override", async () => {
+    const testApp = await createTestApp();
+    try {
+      const user = createTestUser({ role: "manager" });
+      const p = await makeProspect(testApp, user.headers);
+      const terms = {
+        upfrontFunding: "sbloc",
+        sblocSharePct: 80,
+        sblocRatePct: 6.75,
+        sblocRepayment: "pay_down",
+        sblocPaydownYears: 7,
+        sblocPortfolioCents: 900_000_00,
+        sblocAdvancePct: 60,
+        sblocOtherBalanceCents: 50_000_00,
+      } as const;
+      const url = `/api/properties/${p.id}/deal`;
+      const saved = await testApp.app.inject({ method: "PUT", url, headers: user.headers, payload: body(terms) });
+      expect(saved.statusCode).toBe(200);
+      const variant = await testApp.app.inject({
+        method: "PUT",
+        url: `${url}/variant`,
+        headers: user.headers,
+        payload: { label: "Own cash", overrides: { upfrontFunding: "cash" } },
+      });
+      expect(variant.statusCode).toBe(200);
+
+      const read = unwrap<DealPayload & { variant: { analysis: DealAnalysis } }>(
+        await testApp.app.inject({ method: "GET", url, headers: user.headers }),
+      );
+      expect(read.inputs).toMatchObject(terms);
+      expect(read.analysis.financed.sblocDrawnCents).toBeGreaterThan(0);
+      expect(read.variant.analysis.financed.sblocDrawnCents).toBe(0);
+
+      const bad = await testApp.app.inject({
+        method: "PUT",
+        url,
+        headers: user.headers,
+        payload: body({ sblocSharePct: 120 }),
+      });
+      expect(bad.statusCode).toBeGreaterThanOrEqual(400);
+    } finally {
+      await testApp.close();
+    }
+  });
+});
