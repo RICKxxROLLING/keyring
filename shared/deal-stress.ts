@@ -10,10 +10,10 @@
 //
 // A future is a pass when both profit and return are positive: the rent leaves
 // money over each month in year one (so cash-on-cash is above zero), and the
-// ten years end ahead, sale included (so the overall return is).
+// ten years end ahead of leaving your own cash invested, sale included.
 //
-// On the credit line, the growth of the investments not sold counts towards
-// both, set against the interest the line charges. It starts from what the
+// On the credit line, the growth of the investments not sold counts towards the
+// cash flow, set against the interest the line charges. That growth starts from what the
 // portfolio earns now and settles to a long-run average, with good and bad years
 // around that, and how often the rent manages without it is reported too.
 import {
@@ -21,12 +21,12 @@ import {
   cashFlowWithGrowth,
   expandBuild,
   growthOnLine,
-  profitWithGrowth,
+  profitAfterForgone,
   PROJECTION_YEARS,
   sblocGrowthPath,
   type DealInputs,
   type DealScenario,
-  type YearRow,
+  type ScenarioResult,
 } from "./deal-analysis.js";
 
 /**
@@ -78,12 +78,12 @@ export interface StressResult {
   passPct: number;
   /** Percent where year-one cash flow falls short, growth counted. */
   cashFlowFailPct: number;
-  /** Percent where the ten years end without a profit. */
+  /** Percent where the ten years end no better than leaving your cash invested. */
   profitFailPct: number;
   /** Year-one monthly cash flow: the middle future, and one in ten is worse than the second. */
   typicalCashFlowCents: number;
   badCashFlowCents: number;
-  /** Ten-year profit, the same two ways. */
+  /** Ten-year profit less the growth given up on your cash, the same two ways. */
   typicalProfitCents: number;
   badProfitCents: number;
   /** What most sets the futures short on cash flow apart from the rest; null if too few to say. */
@@ -219,13 +219,13 @@ export function stressTest(
       },
       scenario,
     );
-    const growth = line ? investments(plan, path, swings.marketPts, z, r.years) : NO_LINE;
+    const growth = investments(plan, path, swings.marketPts, z, r);
     const enough = (cents: number): boolean => cents > 0 && cents >= minCashFlowCents;
     const cashFlow = cashFlowWithGrowth({ ...r, ...growth });
-    const profit = profitWithGrowth({ ...r, ...growth });
+    const profit = profitAfterForgone({ ...r, ...growth });
     const flows = enough(cashFlow);
     const profits10 = profit > 0;
-    if (enough(r.monthlyCashFlowCents) && r.totalProfitCents > 0) passedInCash += 1;
+    if (enough(r.monthlyCashFlowCents) && profits10) passedInCash += 1;
     if (growth.sblocGrowthTenYearCents >= r.sblocInterestTenYearCents) growthCovered += 1;
     if (growth.called) called += 1;
     if (flows && profits10) passed += 1;
@@ -259,15 +259,13 @@ export function stressTest(
 
 type Investments = ReturnType<typeof growthOnLine> & { called: boolean };
 
-const NO_LINE: Investments = { sblocGrowthCents: 0, sblocGrowthTenYearCents: 0, called: false };
-
-/** The investments behind the line, through one future's ten years. */
+/** The investments, kept behind the line or sold for cash, through one future's ten years. */
 function investments(
   plan: DealInputs,
   path: number[],
   marketPts: number,
   z: Draw,
-  years: YearRow[],
+  { years, investedCents }: Pick<ScenarioResult, "years" | "investedCents">,
 ): Investments {
   // Nothing falls below nothing.
   const rates = path.map((rate, i) => Math.max(-100, rate + marketPts * z.marketYears[i]!));
@@ -278,7 +276,7 @@ function investments(
     return year.sblocBalanceCents + plan.sblocOtherBalanceCents > limit;
   });
   const owed = years.map((year) => year.sblocAverageCents);
-  return { ...growthOnLine(rates, owed), called };
+  return { ...growthOnLine(rates, owed, investedCents), called };
 }
 
 /**

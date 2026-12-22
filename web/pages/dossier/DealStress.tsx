@@ -72,6 +72,8 @@ export function StressTest(props: {
   const pass = r.passPct >= barPct;
   const tone = pass ? { fg: "var(--ok)", bg: "var(--ok-fill)" } : { fg: "var(--crit)", bg: "var(--crit-fill)" };
   const { line } = r;
+  // Whether any of your own cash is in, and so any growth given up.
+  const usesCash = !line || inputs.sblocSharePct < 100;
   const swing = (name: string, field: keyof Swings): ReactElement => (
     <Percent label={name} value={swings[field]} onChange={(v) => setSwings({ ...swings, [field]: v })} />
   );
@@ -107,7 +109,7 @@ export function StressTest(props: {
             tone={r.typicalCashFlowCents > 0 ? "ok" : "bad"}
           />
           <Stat
-            label="10-yr profit, typical"
+            label={usesCash ? "10-yr vs staying invested" : "10-yr profit, typical"}
             value={whole(r.typicalProfitCents)}
             note={`with bad luck: ${whole(r.badProfitCents)}`}
             tone={r.typicalProfitCents > 0 ? "ok" : "bad"}
@@ -117,7 +119,11 @@ export function StressTest(props: {
             value={share(r.cashFlowFailPct)}
             note={r.mainCause ? `most often from ${CAUSES[r.mainCause]}` : "of futures, in year one"}
           />
-          <Stat label="No profit after 10 years" value={share(r.profitFailPct)} note="of futures, sale included" />
+          <Stat
+            label={usesCash ? "Behind staying invested" : "No profit after 10 years"}
+            value={share(r.profitFailPct)}
+            note={usesCash ? "of futures, after ten years, sale included" : "of futures, sale included"}
+          />
           {line && (
             <>
               <Stat
@@ -150,11 +156,10 @@ export function StressTest(props: {
       </div>
       <Note>
         A future passes when both are positive: the cash flow, and so your return, in year one, and
-        the profit after ten years. The deal passes when enough of them do. Bad luck means one
+        the profit after ten years{usesCash ? ", less what your cash would have earned invested" : ""}. The deal passes when enough of them do. Bad luck means one
         future in ten is worse.
-        {line
-          ? ` Both count the growth of the investments you borrow against. Each future starts at the ${inputs.sblocGrowthPct}% a year they earn now, settles to ${inputs.sblocGrowthLongRunPct}% by year five, and has good and bad market years along the way.`
-          : ""}
+        {line ? " The cash flow counts the growth of the investments you borrow against." : ""}
+        {` In each future your investments start at the ${inputs.sblocGrowthPct}% a year they earn now, settle to ${inputs.sblocGrowthLongRunPct}% by year five, and have good and bad market years along the way.`}
       </Note>
 
       <details style={{ marginTop: 12 }}>
@@ -168,14 +173,15 @@ export function StressTest(props: {
           {swing("Insurance (±%)", "insurancePct")}
           {scenario === "financed" && swing("Mortgage rate (± points)", "mortgageRatePts")}
           {line && swing("Credit line rate (± points)", "sblocRatePts")}
-          {line && swing("Investments, any one year (± points)", "marketPts")}
+          {swing("Investments, any one year (± points)", "marketPts")}
           {swing("Yearly growth (± points)", "growthPts")}
         </div>
         <Note>
           Each future starts from your own inputs and moves all of these at random. About two in
           three land within the amounts above, and the rest go further. The starting amounts are
-          round figures, not data for this area
-          {line ? ", except the investments, which use how far large US company stocks moved from year to year over 1981-2020" : ""}. Changes here last until you leave the page.
+          round figures, not data for this area,
+          except the investments, which use how far large US company stocks moved from year to year
+          over 1981-2020. Changes here last until you leave the page.
         </Note>
       </details>
     </Panel>
