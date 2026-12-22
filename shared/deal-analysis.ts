@@ -45,7 +45,7 @@ const ARV_MULTIPLIER: Record<ArvMode, number> = {
 /** US residential rental depreciation: 27.5 years, straight line, buildings only. */
 const DEPRECIATION_YEARS = 27.5;
 
-const PROJECTION_YEARS = 10;
+export const PROJECTION_YEARS = 10;
 
 export interface DealInputs {
   /**
@@ -128,6 +128,14 @@ export interface DealInputs {
   sblocAdvancePct: number;
   /** Already owed on the same line, e.g. for another property. */
   sblocOtherBalanceCents: number;
+  /**
+   * What the pledged investments are earning now, percent a year. Borrowing
+   * leaves them invested, where paying cash would have meant selling them; what
+   * they earn on the amount borrowed is the other side of the interest.
+   */
+  sblocGrowthPct: number;
+  /** What that settles to, percent a year: no portfolio keeps up a very good or bad year. */
+  sblocGrowthLongRunPct: number;
 
   // ---- income
   monthlyRentCents: number;
@@ -191,6 +199,8 @@ export interface YearRow {
   /** The mortgage only; the credit line is its own figure below. */
   loanBalanceCents: number;
   sblocBalanceCents: number;
+  /** Owed on the line on average through the year: what interest and growth run on. */
+  sblocAverageCents: number;
   /** Value less everything owed, the credit line included. */
   equityCents: number;
   cashFlowCents: number;
@@ -206,6 +216,21 @@ export interface ScenarioResult {
   sblocDrawnCents: number;
   /** Year-one payments on the line: interest, plus principal if paying down. */
   sblocPaymentCents: number;
+  /**
+   * What the investments not sold earn: a year, at their ten-year average rate
+   * on what is owed in year one, and over the ten years in all. The average, so
+   * that one exceptional year now does not decide the verdict. Not in
+   * any cash flow or profit here — it is the portfolio's money, not the
+   * property's — so anything that counts it adds it, and says so.
+   *
+   * Earned on what is owed at the time and not compounded, exactly as the
+   * interest is charged. Compounding one and not the other would have growth
+   * beat a line that costs more than the investments make.
+   */
+  sblocGrowthCents: number;
+  sblocGrowthTenYearCents: number;
+  /** Interest paid on the line over the ten years. */
+  sblocInterestTenYearCents: number;
   downPaymentCents: number;
   loanCents: number;
   /** Monthly principal and interest. */
@@ -249,7 +274,12 @@ export interface ScenarioResult {
   irrPct: number | null;
 }
 
-export type Verdict = "profitable" | "marginal" | "negative";
+/**
+ * "pays_line" is only for deals on the credit line: the rent clears the bar
+ * after paying the line itself. There, "profitable" means it clears it once the
+ * growth of the investments not sold is set against the line's cost.
+ */
+export type Verdict = "pays_line" | "profitable" | "marginal" | "negative";
 
 export interface DealAnalysis {
   financed: ScenarioResult;
@@ -379,6 +409,10 @@ export function defaultDealInputs(priceCents = 0): DealInputs {
     sblocPortfolioCents: 0,
     sblocAdvancePct: 50,
     sblocOtherBalanceCents: 0,
+    // The S&P 500, dividends reinvested, compounded 9.9% to 10.0% a year over
+    // 1928-2025. The first is there to be replaced with the portfolio's own.
+    sblocGrowthPct: 10,
+    sblocGrowthLongRunPct: 10,
     monthlyRentCents: 0,
     monthlyOtherIncomeCents: 0,
     vacancyPct: 8,
@@ -559,6 +593,7 @@ interface SblocYear {
   paymentCents: number;
   interestCents: number;
   balanceCents: number;
+  averageCents: number;
 }
 
 /**
@@ -578,16 +613,18 @@ function sblocSchedule(input: DealInputs, drawnCents: number): SblocYear[] {
   for (let y = 1; y <= PROJECTION_YEARS; y += 1) {
     let paid = 0;
     let interestPaid = 0;
+    let owed = 0;
     if (!payDown || y <= input.sblocPaydownYears) {
       for (let m = 0; m < 12; m += 1) {
         const interest = balance * monthlyRate;
         paid += payment;
         interestPaid += interest;
+        owed += balance;
         balance = Math.max(0, balance - (payment - interest));
       }
     }
     if (payDown && y >= input.sblocPaydownYears) balance = 0;
-    years.push({ paymentCents: paid, interestCents: interestPaid, balanceCents: balance });
+    years.push({ paymentCents: paid, interestCents: interestPaid, balanceCents: balance, averageCents: owed / 12 });
   }
   return years;
 }
@@ -759,6 +796,11 @@ function runScenario(
     upfrontCapitalCents: Math.round(upfrontCapitalCents),
     sblocDrawnCents: Math.round(sblocDrawnCents),
     sblocPaymentCents: Math.round(sblocPaymentCents),
+    ...growthOnLine(
+      sblocGrowthPath(input),
+      sbloc.map((y) => y.averageCents),
+    ),
+    sblocInterestTenYearCents: Math.round(sbloc.reduce((sum, y) => sum + y.interestCents, 0)),
     downPaymentCents: Math.round(downPaymentCents),
     loanCents: Math.round(loanCents),
     paymentCents: Math.round(paymentCents),
@@ -843,6 +885,7 @@ function project(
       valueCents: Math.round(value),
       loanBalanceCents: Math.round(balance),
       sblocBalanceCents: Math.round(line.balanceCents),
+      sblocAverageCents: Math.round(line.averageCents),
       equityCents: Math.round(value - balance - line.balanceCents),
       cashFlowCents: Math.round(cashFlow),
       cumulativeCashFlowCents: Math.round(cumulative),
@@ -890,42 +933,132 @@ export function irr(flows: number[]): number | null {
   return (low + high) / 2;
 }
 
+type Judged = Omit<ScenarioResult, "irrPct">;
+
 /**
- * The headline call, using the original's thresholds: $100/month of cash flow
- * and 6% cash-on-cash. They are deliberately modest — this is a "does it clear
- * the bar at all" test, not a ranking.
+ * The bar, using the original's thresholds: $100/month of cash flow and 6%
+ * cash-on-cash. They are deliberately modest — this is a "does it clear the bar
+ * at all" test, not a ranking.
  */
-export function judge(s: Omit<ScenarioResult, "irrPct">): { verdict: Verdict; verdictLine: string } {
-  const monthly = s.monthlyCashFlowCents / 100;
+function cashVerdict(
+  s: Pick<Judged, "monthlyCashFlowCents" | "cashOnCashPct">,
+): "profitable" | "marginal" | "negative" {
+  if (s.monthlyCashFlowCents < 0) return "negative";
   // None of your cash in means there is nothing for the 6% test to measure;
   // the cash flow, already net of what the line costs, is the whole test.
-  const coc = s.cashOnCashPct;
-  const cocOk = coc === null || coc >= 6;
+  const cocOk = s.cashOnCashPct === null || s.cashOnCashPct >= 6;
+  return s.monthlyCashFlowCents >= 10_000 && cocOk ? "profitable" : "marginal";
+}
 
-  if (s.monthlyCashFlowCents < 0) {
+/** Year-one monthly cash flow with the growth of the investments not sold counted in. */
+export function cashFlowWithGrowth(
+  s: Pick<Judged, "monthlyCashFlowCents" | "sblocGrowthCents">,
+): number {
+  return s.monthlyCashFlowCents + Math.round(s.sblocGrowthCents / 12);
+}
+
+/**
+ * The headline call.
+ *
+ * On your own cash it is the bar above. On the credit line there are two
+ * questions. Does the rent pay for everything, the line included? That is the
+ * best answer. If not, does it once the growth of the investments you did not
+ * have to sell is set against the line's cost? That is still a good deal, but
+ * growth is not cash, so the line then says what has to be found each month.
+ */
+export function judge(s: Judged): { verdict: Verdict; verdictLine: string } {
+  const monthly = s.monthlyCashFlowCents / 100;
+  const coc = s.cashOnCashPct;
+  const inCash = cashVerdict(s);
+  const onLine = s.sblocDrawnCents > 0;
+
+  if (inCash === "profitable") {
+    return {
+      verdict: onLine ? "pays_line" : "profitable",
+      verdictLine:
+        coc === null
+          ? `${dollars(monthly)}/mo cash flow after paying the credit line, with none of your own cash in.`
+          : `${dollars(monthly)}/mo cash flow at ${coc.toFixed(1)}% cash-on-cash${onLine ? ", after paying the credit line" : ""}.`,
+    };
+  }
+
+  if (onLine && s.sblocGrowthCents > 0) {
+    const counted = cashFlowWithGrowth(s);
+    const verdict = cashVerdict({
+      monthlyCashFlowCents: counted,
+      cashOnCashPct:
+        coc === null || s.investedCents === 0
+          ? coc
+          : ((s.annualCashFlowCents + s.sblocGrowthCents) / s.investedCents) * 100,
+    });
+    if (verdict === "negative") {
+      return {
+        verdict,
+        verdictLine: `Loses ${dollars(-counted / 100)}/mo even counting your investments' growth, and ${dollars(-monthly)}/mo in cash.`,
+      };
+    }
+    const inPocket =
+      monthly < 0
+        ? `In cash, you'd add ${dollars(-monthly)}/mo of your own.`
+        : `In cash, ${dollars(monthly)}/mo is left after paying the credit line.`;
+    return {
+      verdict,
+      verdictLine: `${verdict === "marginal" ? "Only " : ""}${dollars(counted / 100)}/mo counting your investments' growth. ${inPocket}`,
+    };
+  }
+
+  if (inCash === "negative") {
     return {
       verdict: "negative",
       verdictLine: `Loses ${dollars(-monthly)}/mo — the rent doesn't cover ${owed(s)}expenses.`,
     };
   }
-  if (s.monthlyCashFlowCents >= 10_000 && cocOk) {
-    return {
-      verdict: "profitable",
-      verdictLine:
-        coc === null
-          ? `${dollars(monthly)}/mo cash flow after paying the credit line, with none of your own cash in.`
-          : `${dollars(monthly)}/mo cash flow at ${coc.toFixed(1)}% cash-on-cash.`,
-    };
-  }
-
   const weak: string[] = [];
   if (s.monthlyCashFlowCents < 10_000) weak.push(`cash flow only ${dollars(monthly)}/mo (aim for $100+)`);
   if (coc !== null && coc < 6) weak.push(`${coc.toFixed(1)}% cash-on-cash (aim for 6%+)`);
   return { verdict: "marginal", verdictLine: weak.join(" · ") + "." };
 }
 
+/** Years for the investments to go from today's return to the long-run one. */
+export const GROWTH_SETTLES_YEARS = 5;
+
+/**
+ * What the investments are expected to earn in each of the ten years, percent:
+ * today's return in year one, moving evenly to the long-run one by year five.
+ */
+export function sblocGrowthPath(
+  input: Pick<DealInputs, "sblocGrowthPct" | "sblocGrowthLongRunPct">,
+): number[] {
+  const { sblocGrowthPct: now, sblocGrowthLongRunPct: later } = input;
+  return Array.from(
+    { length: PROJECTION_YEARS },
+    (_, i) => now + (later - now) * Math.min(1, i / (GROWTH_SETTLES_YEARS - 1)),
+  );
+}
+
+/** What those yearly returns come to on what is owed; see ScenarioResult. */
+export function growthOnLine(
+  ratesPct: number[],
+  owed: number[],
+): Pick<ScenarioResult, "sblocGrowthCents" | "sblocGrowthTenYearCents"> {
+  const average = ratesPct.reduce((sum, rate) => sum + rate, 0) / ratesPct.length;
+  return {
+    sblocGrowthCents: Math.round((owed[0]! * average) / 100),
+    sblocGrowthTenYearCents: Math.round(
+      ratesPct.reduce((sum, rate, i) => sum + (owed[i]! * rate) / 100, 0),
+    ),
+  };
+}
+
+/** Ten-year profit with the growth of the investments not sold counted in. */
+export function profitWithGrowth(
+  s: Pick<ScenarioResult, "totalProfitCents" | "sblocGrowthTenYearCents">,
+): number {
+  return s.totalProfitCents + s.sblocGrowthTenYearCents;
+}
+
 /** The debts a losing deal's rent fails to cover, as the start of a list. */
-function owed(s: Omit<ScenarioResult, "irrPct">): string {
+function owed(s: Judged): string {
   if (s.sblocPaymentCents <= 0) return "the mortgage and ";
   return s.debtServiceCents > 0 ? "the mortgage, the credit line and " : "the credit line and ";
 }
@@ -1055,15 +1188,17 @@ export function unitsToProfit(
     const plan = { ...input, dealKind: "build" as const, unitCount: units };
     const a = analyzeDeal(plan, scenario);
     const r = a[scenario];
+    // Counted in cash, credit line paid, like the cash flow beside it.
+    const verdict = cashVerdict(r);
     rows.push({
       units,
       totalCostCents: buildCosts(plan).totalCents,
       monthlyCashFlowCents: r.monthlyCashFlowCents,
       cashOnCashPct: r.cashOnCashPct,
-      verdict: a.verdict,
+      verdict,
     });
     if (breakEvenUnits === null && r.monthlyCashFlowCents >= 0) breakEvenUnits = units;
-    if (profitableUnits === null && a.verdict === "profitable") profitableUnits = units;
+    if (profitableUnits === null && verdict === "profitable") profitableUnits = units;
   }
   const marginPerUnitCents =
     rows.length >= 2 ? rows[1]!.monthlyCashFlowCents - rows[0]!.monthlyCashFlowCents : 0;

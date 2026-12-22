@@ -44,7 +44,8 @@ export function NumericInput(props: {
 
   return (
     <TextInput
-      inputMode="decimal"
+      // A phone's decimal pad has no minus key.
+      inputMode={props.min !== undefined && props.min < 0 ? "text" : "decimal"}
       autoFocus={props.autoFocus}
       placeholder={props.placeholder}
       value={draft ?? formatted}

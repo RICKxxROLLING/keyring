@@ -232,6 +232,8 @@ const FIELDS: Record<keyof DealInputs, { label: string; kind: Kind }> = {
   sblocPortfolioCents: { label: "Investments pledged", kind: "money" },
   sblocAdvancePct: { label: "Credit line lends up to", kind: "pct" },
   sblocOtherBalanceCents: { label: "Already borrowed on the line", kind: "money" },
+  sblocGrowthPct: { label: "Investments earn now", kind: "pct" },
+  sblocGrowthLongRunPct: { label: "Investments settle to", kind: "pct" },
   monthlyRentCents: { label: "Monthly rent", kind: "money" },
   monthlyOtherIncomeCents: { label: "Other income / mo", kind: "money" },
   vacancyPct: { label: "Vacancy", kind: "pct" },
@@ -371,7 +373,7 @@ export function PlanComparison(props: {
               <Figure
                 label="10-year profit"
                 value={signed(c.extraTotalProfitCents)}
-                note="incl. sale"
+                note={usesLine ? "incl. sale and investment growth" : "incl. sale"}
                 tone={c.extraTotalProfitCents >= 0 ? "ok" : "bad"}
               />
               <Figure
@@ -424,6 +426,13 @@ export function PlanComparison(props: {
                     a={formatCents(a.totalProfitCents)}
                     b={formatCents(b.totalProfitCents)}
                   />
+                  {usesLine && (
+                    <Line
+                      label="10-year growth of investments kept"
+                      a={formatCents(a.sblocGrowthTenYearCents)}
+                      b={formatCents(b.sblocGrowthTenYearCents)}
+                    />
+                  )}
                   <Line
                     label="IRR"
                     a={a.irrPct === null ? "—" : `${a.irrPct.toFixed(1)}%`}

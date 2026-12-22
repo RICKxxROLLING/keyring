@@ -92,6 +92,9 @@
 
   /* Semantic status. Kept separate from hero colours on purpose: hero is
      IDENTITY (which property), status is STATE (is it okay). Never mix them. */
+  /* Better than ok: a deal whose rent pays the credit line as well. */
+  --best: oklch(0.47 0.13 255);
+  --best-fill: oklch(0.6 0.13 255 / 0.14);
   --ok: oklch(0.45 0.09 128);
   --ok-fill: oklch(0.655 0.085 128 / 0.16);
   --warn: oklch(0.5 0.11 82);
@@ -118,6 +121,8 @@
     --shadow: 0 1px 2px oklch(0.1 0.02 250 / 0.45), 0 14px 34px oklch(0.08 0.02 250 / 0.42);
     --shadow-sm: 0 1px 2px oklch(0.1 0.02 250 / 0.4), 0 5px 14px oklch(0.08 0.02 250 / 0.32);
 
+    --best: oklch(0.74 0.12 245);
+    --best-fill: oklch(0.6 0.13 250 / 0.22);
     --ok: oklch(0.75 0.09 128);
     --ok-fill: oklch(0.655 0.085 128 / 0.2);
     --warn: oklch(0.82 0.11 82);
@@ -142,6 +147,8 @@
   --shadow: 0 1px 2px oklch(0.1 0.02 250 / 0.45), 0 14px 34px oklch(0.08 0.02 250 / 0.42);
   --shadow-sm: 0 1px 2px oklch(0.1 0.02 250 / 0.4), 0 5px 14px oklch(0.08 0.02 250 / 0.32);
 
+  --best: oklch(0.74 0.12 245);
+  --best-fill: oklch(0.6 0.13 250 / 0.22);
   --ok: oklch(0.75 0.09 128);
   --ok-fill: oklch(0.655 0.085 128 / 0.2);
   --warn: oklch(0.82 0.11 82);

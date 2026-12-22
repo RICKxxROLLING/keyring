@@ -59,6 +59,9 @@ const DealInputSchema = z
     sblocPortfolioCents: cents,
     sblocAdvancePct: z.number().min(0).max(100),
     sblocOtherBalanceCents: cents,
+    // Below zero is a portfolio that is down on the year.
+    sblocGrowthPct: z.number().min(-100).max(1000),
+    sblocGrowthLongRunPct: z.number().min(0).max(100),
     bedrooms: z.number().int().min(0).max(50),
     // Halves only: 2.5 is a real bathroom count, 2.37 is a typo.
     bathrooms: z.number().min(0).max(50).multipleOf(0.5),
@@ -116,6 +119,8 @@ const COLUMNS = [
   ["sbloc_portfolio_cents", "sblocPortfolioCents"],
   ["sbloc_advance_pct", "sblocAdvancePct"],
   ["sbloc_other_balance_cents", "sblocOtherBalanceCents"],
+  ["sbloc_growth_pct", "sblocGrowthPct"],
+  ["sbloc_growth_long_run_pct", "sblocGrowthLongRunPct"],
   ["bedrooms", "bedrooms"],
   ["bathrooms", "bathrooms"],
   ["utilities_auto", "utilitiesAuto"],

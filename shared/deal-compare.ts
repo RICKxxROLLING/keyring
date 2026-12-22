@@ -14,7 +14,7 @@
 // always has higher rent — but "does the extra money earn its keep". So the
 // comparison is built around the INCREMENT: how much more cash goes in, how
 // much more comes back each year, and how long before the extra is repaid.
-import type { DealInputs, ScenarioResult } from "./deal-analysis.js";
+import { profitWithGrowth, type DealInputs, type ScenarioResult } from "./deal-analysis.js";
 
 export type DealOverrides = Partial<DealInputs>;
 
@@ -52,7 +52,12 @@ export interface DealComparison {
   extraUpfrontCents: number;
   extraMonthlyCashFlowCents: number;
   extraAnnualCashFlowCents: number;
-  /** Difference in ten-year profit, sale included. The headline. */
+  /**
+   * Difference in ten-year profit, sale included, and with it the growth of
+   * investments a credit line saved from being sold. The headline. Without that
+   * growth, paying cash would look free: the interest would count against the
+   * line and what selling the investments gives up would count against nothing.
+   */
   extraTotalProfitCents: number;
   /** B's IRR minus A's, in percentage points; null if either cannot be solved. */
   irrDeltaPts: number | null;
@@ -84,7 +89,7 @@ export function compareScenarios(a: ScenarioResult, b: ScenarioResult): DealComp
   const extraUpfrontCents = b.upfrontCapitalCents - a.upfrontCapitalCents;
   const extraAnnualCashFlowCents = b.annualCashFlowCents - a.annualCashFlowCents;
   const extraMonthlyCashFlowCents = b.monthlyCashFlowCents - a.monthlyCashFlowCents;
-  const extraTotalProfitCents = b.totalProfitCents - a.totalProfitCents;
+  const extraTotalProfitCents = profitWithGrowth(b) - profitWithGrowth(a);
 
   const irrDeltaPts = a.irrPct !== null && b.irrPct !== null ? b.irrPct - a.irrPct : null;
 
@@ -180,7 +185,7 @@ function verdictLine(
     return `B earns ${money(extraProfit)} more over ten years${tail}`;
   }
   if (extra.upfront <= 0 && extra.sbloc > 0) {
-    return `A earns ${money(extraProfit)} more over ten years — B borrows ${money(extra.sbloc)} more on the credit line and pays interest on it.`;
+    return `A earns ${money(extraProfit)} more over ten years — B borrows ${money(extra.sbloc)} more on the credit line, and the growth of the investments it keeps does not make up the difference.`;
   }
   return `A earns ${money(extraProfit)} more over ten years — B's extra cost is not repaid by what it adds.`;
 }
