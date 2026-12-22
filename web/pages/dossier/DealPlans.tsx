@@ -224,6 +224,14 @@ const FIELDS: Record<keyof DealInputs, { label: string; kind: Kind }> = {
   interestRatePct: { label: "Interest rate", kind: "pct" },
   termYears: { label: "Loan term (years)", kind: "count" },
   financeCosts: { label: "Roll costs into the loan", kind: "bool" },
+  upfrontFunding: { label: "Upfront money from", kind: "text" },
+  sblocSharePct: { label: "Share from the credit line", kind: "pct" },
+  sblocRatePct: { label: "Credit line rate", kind: "pct" },
+  sblocRepayment: { label: "Credit line repayment", kind: "text" },
+  sblocPaydownYears: { label: "Credit line payoff (years)", kind: "count" },
+  sblocPortfolioCents: { label: "Investments pledged", kind: "money" },
+  sblocAdvancePct: { label: "Credit line lends up to", kind: "pct" },
+  sblocOtherBalanceCents: { label: "Already borrowed on the line", kind: "money" },
   monthlyRentCents: { label: "Monthly rent", kind: "money" },
   monthlyOtherIncomeCents: { label: "Other income / mo", kind: "money" },
   vacancyPct: { label: "Vacancy", kind: "pct" },
@@ -252,6 +260,8 @@ function show(key: keyof DealInputs, value: unknown, inputs: DealInputs): string
   if (key === "utilityPayer") {
     return value === "owner_all" ? "owner pays all" : value === "tenant_all" ? "tenant pays all" : "tenant pays electric";
   }
+  if (key === "upfrontFunding") return value === "sbloc" ? "credit line" : "your cash";
+  if (key === "sblocRepayment") return value === "pay_down" ? "pay it down" : "interest only";
   if (key === "downPayment") {
     return inputs.downPaymentMode === "percent" ? `${String(value)}%` : formatCents(value as number);
   }
@@ -285,6 +295,7 @@ export function PlanComparison(props: {
 }): ReactElement {
   const { a, b, planA, planB } = props;
   const c = compareScenarios(a, b);
+  const usesLine = a.sblocDrawnCents > 0 || b.sblocDrawnCents > 0;
   const bInputs = { ...planA, ...planB.overrides };
   const changed = (Object.keys(planB.overrides) as (keyof DealInputs)[]).filter((k) => k in FIELDS);
 
@@ -307,7 +318,7 @@ export function PlanComparison(props: {
     >
       <div style={{ padding: "12px 16px", background: tone.bg }}>
         <span className="kr-label" style={{ display: "block", fontSize: 9, color: tone.fg }}>
-          A vs B · {planB.label || "Plan B"} · {props.scenario === "financed" ? "financed" : "all cash"}
+          A vs B · {planB.label || "Plan B"} · {props.scenario === "financed" ? "financed" : usesLine ? "no mortgage" : "all cash"}
         </span>
         <span style={{ display: "block", fontSize: 14.5, fontWeight: 600, marginTop: 3 }}>
           {tone.label}. {c.verdictLine}
@@ -331,7 +342,11 @@ export function PlanComparison(props: {
                 gridTemplateColumns: "repeat(auto-fit, minmax(min(150px, 100%), 1fr))",
               }}
             >
-              <Figure label="Extra cash up front" value={signed(c.extraInvestedCents)} />
+              <Figure
+                label={usesLine ? "Extra of your own cash" : "Extra cash up front"}
+                value={signed(c.extraInvestedCents)}
+              />
+              {usesLine && <Figure label="Extra on the credit line" value={signed(c.extraSblocCents)} />}
               <Figure
                 label="Extra cash flow"
                 value={`${signed(c.extraMonthlyCashFlowCents)}/mo`}
@@ -351,7 +366,7 @@ export function PlanComparison(props: {
               <Figure
                 label="Return on the extra"
                 value={c.returnOnExtraPct === null ? "—" : `${c.returnOnExtraPct.toFixed(1)}%`}
-                note="yr-1 extra cash flow ÷ extra cash"
+                note={usesLine ? "yr-1 extra cash flow ÷ extra money up front" : "yr-1 extra cash flow ÷ extra cash"}
               />
               <Figure
                 label="10-year profit"
@@ -381,7 +396,18 @@ export function PlanComparison(props: {
                   </tr>
                 </thead>
                 <tbody>
-                  <Line label="Cash invested" a={formatCents(a.investedCents)} b={formatCents(b.investedCents)} />
+                  <Line
+                    label={usesLine ? "Your own cash in" : "Cash invested"}
+                    a={formatCents(a.investedCents)}
+                    b={formatCents(b.investedCents)}
+                  />
+                  {usesLine && (
+                    <Line
+                      label="Borrowed on the credit line"
+                      a={formatCents(a.sblocDrawnCents)}
+                      b={formatCents(b.sblocDrawnCents)}
+                    />
+                  )}
                   <Line
                     label="Monthly cash flow"
                     a={formatCents(a.monthlyCashFlowCents)}
@@ -389,8 +415,8 @@ export function PlanComparison(props: {
                   />
                   <Line
                     label="Cash-on-cash"
-                    a={`${a.cashOnCashPct.toFixed(1)}%`}
-                    b={`${b.cashOnCashPct.toFixed(1)}%`}
+                    a={a.cashOnCashPct === null ? "—" : `${a.cashOnCashPct.toFixed(1)}%`}
+                    b={b.cashOnCashPct === null ? "—" : `${b.cashOnCashPct.toFixed(1)}%`}
                   />
                   <Line label="Cap rate" a={`${a.capRatePct.toFixed(1)}%`} b={`${b.capRatePct.toFixed(1)}%`} />
                   <Line

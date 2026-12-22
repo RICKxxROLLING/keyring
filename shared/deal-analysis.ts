@@ -23,6 +23,13 @@ export type DownPaymentMode = "percent" | "amount";
 export type ArvMode = "fixed" | "conservative" | "aggressive";
 export type DealScenario = "financed" | "cash";
 /**
+ * Where the money the mortgage does not cover comes from: the owner's cash, or
+ * a securities-backed line of credit (SBLOC) — borrowing against a portfolio
+ * without selling it.
+ */
+export type UpfrontFunding = "cash" | "sbloc";
+export type SblocRepayment = "interest_only" | "pay_down";
+/**
  * What is being bought. "buy" is a house that already stands; "build" is land,
  * with new units put up on it — see expandBuild for how a build is costed.
  */
@@ -102,6 +109,26 @@ export interface DealInputs {
   /** Roll closing costs and rehab into the loan rather than paying them in cash. */
   financeCosts: boolean;
 
+  // ---- upfront money (whatever the mortgage does not cover)
+  upfrontFunding: UpfrontFunding;
+  /** Percent of the upfront money drawn on the line; the rest is own cash. */
+  sblocSharePct: number;
+  /** The line's annual rate, percent. Variable in life, held flat here. */
+  sblocRatePct: number;
+  /**
+   * Interest only leaves the whole draw owing until the sale repays it, which
+   * is how these lines are billed. Paying down is the owner's choice.
+   */
+  sblocRepayment: SblocRepayment;
+  /** Years to clear the draw when paying it down. */
+  sblocPaydownYears: number;
+  /** Value of the securities pledged. 0 means not entered. */
+  sblocPortfolioCents: number;
+  /** Percent of the pledged value the lender will lend. */
+  sblocAdvancePct: number;
+  /** Already owed on the same line, e.g. for another property. */
+  sblocOtherBalanceCents: number;
+
   // ---- income
   monthlyRentCents: number;
   monthlyOtherIncomeCents: number;
@@ -161,14 +188,24 @@ export interface YearRow {
    */
   monthlyRentCents: number;
   valueCents: number;
+  /** The mortgage only; the credit line is its own figure below. */
   loanBalanceCents: number;
+  sblocBalanceCents: number;
+  /** Value less everything owed, the credit line included. */
   equityCents: number;
   cashFlowCents: number;
   cumulativeCashFlowCents: number;
 }
 
 export interface ScenarioResult {
+  /** Your own cash in: the upfront money less anything drawn on the line. */
   investedCents: number;
+  /** Everything needed up front, whoever it comes from. */
+  upfrontCapitalCents: number;
+  /** The part of it drawn on the securities-backed line. */
+  sblocDrawnCents: number;
+  /** Year-one payments on the line: interest, plus principal if paying down. */
+  sblocPaymentCents: number;
   downPaymentCents: number;
   loanCents: number;
   /** Monthly principal and interest. */
@@ -186,6 +223,7 @@ export interface ScenarioResult {
   managementCents: number;
   operatingExpensesCents: number;
   noiCents: number;
+  /** Mortgage payments for the year. The line's are sblocPaymentCents. */
   debtServiceCents: number;
   annualCashFlowCents: number;
   monthlyCashFlowCents: number;
@@ -194,16 +232,20 @@ export interface ScenarioResult {
   depreciationCents: number;
 
   capRatePct: number;
-  cashOnCashPct: number;
+  /**
+   * Null when the line covers everything: there is no cash of yours to measure
+   * a return on, and 0% would read as a bad deal.
+   */
+  cashOnCashPct: number | null;
   /** Monthly rent as a percent of price — the "1% rule". */
   onePercentRulePct: number;
-  /** NOI over debt service. Null when there is no debt. */
+  /** NOI over all debt payments, the line included. Null when there is no debt. */
   dscr: number | null;
 
   years: YearRow[];
   netSaleProceedsCents: number;
   totalProfitCents: number;
-  /** Internal rate of return as a percent, or null when it cannot be solved. */
+  /** Internal rate of return as a percent, or null when it cannot be solved or none of the cash is yours. */
   irrPct: number | null;
 }
 
@@ -325,6 +367,18 @@ export function defaultDealInputs(priceCents = 0): DealInputs {
     interestRatePct: 7,
     termYears: 30,
     financeCosts: true,
+    upfrontFunding: "cash",
+    sblocSharePct: 100,
+    // Placeholders until there is a lender's quote. Published list rates ran
+    // from about 5.8% to 8.3% by loan size in November 2026, and FINRA puts
+    // the usual borrowing limit at 50% to 95% of the pledged securities; this
+    // starts at the cautious end of the second.
+    sblocRatePct: 7,
+    sblocRepayment: "interest_only",
+    sblocPaydownYears: 10,
+    sblocPortfolioCents: 0,
+    sblocAdvancePct: 50,
+    sblocOtherBalanceCents: 0,
     monthlyRentCents: 0,
     monthlyOtherIncomeCents: 0,
     vacancyPct: 8,
@@ -470,6 +524,82 @@ export function expandBuild(input: DealInputs): DealInputs {
   };
 }
 
+export interface SblocStanding {
+  /** Most the lender will lend against the pledged securities. */
+  limitCents: number;
+  /** This deal's draw plus whatever is already owed on the line. */
+  usedCents: number;
+  /** Limit less used. Negative when the plan needs more than the line allows. */
+  roomCents: number;
+  /**
+   * How far the portfolio can fall, percent, before what is owed passes the
+   * limit and the lender can ask for money or sell securities. 0 when it is
+   * already past it. Assumes the lender's percentage does not change.
+   */
+  dropToCallPct: number;
+}
+
+/** Where a draw leaves the line, or null until a portfolio value is entered. */
+export function sblocStanding(
+  input: Pick<DealInputs, "sblocPortfolioCents" | "sblocAdvancePct" | "sblocOtherBalanceCents">,
+  drawnCents: number,
+): SblocStanding | null {
+  if (input.sblocPortfolioCents <= 0) return null;
+  const limitCents = Math.round((input.sblocPortfolioCents * input.sblocAdvancePct) / 100);
+  const usedCents = drawnCents + input.sblocOtherBalanceCents;
+  return {
+    limitCents,
+    usedCents,
+    roomCents: limitCents - usedCents,
+    dropToCallPct: limitCents > 0 ? Math.max(0, (1 - usedCents / limitCents) * 100) : 0,
+  };
+}
+
+interface SblocYear {
+  paymentCents: number;
+  interestCents: number;
+  balanceCents: number;
+}
+
+/**
+ * The line, year by year: what is paid, how much of it is interest, and what
+ * is still owed. Interest only holds the balance flat; paying down is an
+ * ordinary level monthly payment that stops once the draw is cleared.
+ */
+function sblocSchedule(input: DealInputs, drawnCents: number): SblocYear[] {
+  const monthlyRate = input.sblocRatePct / 100 / 12;
+  const payDown = input.sblocRepayment === "pay_down";
+  const payment = payDown
+    ? levelPayment(drawnCents, monthlyRate, input.sblocPaydownYears * 12)
+    : drawnCents * monthlyRate;
+
+  const years: SblocYear[] = [];
+  let balance = drawnCents;
+  for (let y = 1; y <= PROJECTION_YEARS; y += 1) {
+    let paid = 0;
+    let interestPaid = 0;
+    if (!payDown || y <= input.sblocPaydownYears) {
+      for (let m = 0; m < 12; m += 1) {
+        const interest = balance * monthlyRate;
+        paid += payment;
+        interestPaid += interest;
+        balance = Math.max(0, balance - (payment - interest));
+      }
+    }
+    if (payDown && y >= input.sblocPaydownYears) balance = 0;
+    years.push({ paymentCents: paid, interestCents: interestPaid, balanceCents: balance });
+  }
+  return years;
+}
+
+/** The level monthly payment that clears a balance over a number of payments. */
+function levelPayment(balanceCents: number, monthlyRate: number, payments: number): number {
+  if (balanceCents <= 0 || payments <= 0) return 0;
+  return monthlyRate > 0
+    ? (balanceCents * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -payments))
+    : balanceCents / payments;
+}
+
 export function analyzeDeal(raw: DealInputs, scenario: DealScenario = "financed"): DealAnalysis {
   const input = expandBuild(raw);
   const arvCents =
@@ -488,45 +618,47 @@ export function analyzeDeal(raw: DealInputs, scenario: DealScenario = "financed"
 function runScenario(input: DealInputs, arvCents: number, financed: boolean): ScenarioResult {
   const { priceCents, closingCostsCents, rehabCents } = input;
 
-  // How much cash actually leaves your pocket, and what the bank lends.
+  // How much money the deal needs up front, and what the bank lends.
   //
   // Three cases, because "20% down" means different things depending on whether
   // closing costs and repairs are rolled into the loan — and that difference
   // lands directly on cash-on-cash return, so it cannot be glossed over.
   let downPaymentCents: number;
   let loanCents: number;
-  let investedCents: number;
+  let upfrontCapitalCents: number;
 
   if (financed && input.financeCosts) {
     const total = priceCents + closingCostsCents + rehabCents;
     downPaymentCents =
       input.downPaymentMode === "percent" ? (total * input.downPayment) / 100 : input.downPayment;
     loanCents = Math.max(0, total - downPaymentCents);
-    investedCents = downPaymentCents;
+    upfrontCapitalCents = downPaymentCents;
   } else if (financed) {
     downPaymentCents =
       input.downPaymentMode === "percent"
         ? (priceCents * input.downPayment) / 100
         : input.downPayment;
     loanCents = Math.max(0, priceCents - downPaymentCents);
-    investedCents = downPaymentCents + closingCostsCents + rehabCents;
+    upfrontCapitalCents = downPaymentCents + closingCostsCents + rehabCents;
   } else {
     downPaymentCents = priceCents;
     loanCents = 0;
-    investedCents = priceCents + closingCostsCents + rehabCents;
+    upfrontCapitalCents = priceCents + closingCostsCents + rehabCents;
   }
+
+  // Who puts that money up. What the line covers is not your cash, but it is
+  // not free either: its payments come out of the rent like the mortgage's,
+  // and whatever is still owed on it comes out of the sale.
+  const sharePct = Math.min(100, Math.max(0, input.sblocSharePct));
+  const sblocDrawnCents =
+    input.upfrontFunding === "sbloc" ? (upfrontCapitalCents * sharePct) / 100 : 0;
+  const investedCents = upfrontCapitalCents - sblocDrawnCents;
+  const sbloc = sblocSchedule(input, sblocDrawnCents);
+  const sblocPaymentCents = sbloc[0]!.paymentCents;
 
   const monthlyRate = input.interestRatePct / 100 / 12;
   const payments = input.termYears * 12;
-  let paymentCents = 0;
-  if (financed && loanCents > 0) {
-    paymentCents =
-      monthlyRate > 0
-        ? (loanCents * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -payments))
-        : payments > 0
-          ? loanCents / payments
-          : 0;
-  }
+  const paymentCents = financed ? levelPayment(loanCents, monthlyRate, payments) : 0;
 
   const grossAnnualCents = (input.monthlyRentCents + input.monthlyOtherIncomeCents) * 12;
   const vacancyLossCents = (grossAnnualCents * input.vacancyPct) / 100;
@@ -554,11 +686,14 @@ function runScenario(input: DealInputs, arvCents: number, financed: boolean): Sc
 
   const noiCents = effectiveGrossCents - operatingExpensesCents;
   const debtServiceCents = paymentCents * 12;
-  const annualCashFlowCents = noiCents - debtServiceCents;
+  const allDebtCents = debtServiceCents + sblocPaymentCents;
+  const annualCashFlowCents = noiCents - allDebtCents;
 
   // Year-one tax position. Depreciation is on the building only, and the
   // mortgage interest is deductible while the principal is not — which is why
   // the first twelve payments have to be walked rather than approximated.
+  // The line's interest is treated the same way: interest follows what the
+  // borrowed money was spent on, not what secures it (26 CFR 1.163-8T).
   const depreciationCents =
     ((priceCents + rehabCents) * (1 - input.landPct / 100)) / DEPRECIATION_YEARS;
   let firstYearInterestCents = 0;
@@ -570,7 +705,7 @@ function runScenario(input: DealInputs, arvCents: number, financed: boolean): Sc
       balance -= paymentCents - interest;
     }
   }
-  const taxableCents = noiCents - firstYearInterestCents - depreciationCents;
+  const taxableCents = noiCents - firstYearInterestCents - sbloc[0]!.interestCents - depreciationCents;
   const atcfCents = annualCashFlowCents - (taxableCents * input.taxBracketPct) / 100;
 
   const projection = project(input, {
@@ -583,10 +718,18 @@ function runScenario(input: DealInputs, arvCents: number, financed: boolean): Sc
     debtServiceCents,
     investedCents,
     financed,
+    sbloc,
   });
+
+  // With the line paying for all of it there is no cash of yours in the deal,
+  // so a percentage return on that cash does not exist.
+  const allBorrowed = sblocDrawnCents > 0 && Math.round(investedCents) === 0;
 
   return {
     investedCents: Math.round(investedCents),
+    upfrontCapitalCents: Math.round(upfrontCapitalCents),
+    sblocDrawnCents: Math.round(sblocDrawnCents),
+    sblocPaymentCents: Math.round(sblocPaymentCents),
     downPaymentCents: Math.round(downPaymentCents),
     loanCents: Math.round(loanCents),
     paymentCents: Math.round(paymentCents),
@@ -608,13 +751,13 @@ function runScenario(input: DealInputs, arvCents: number, financed: boolean): Sc
     atcfCents: Math.round(atcfCents),
     depreciationCents: Math.round(depreciationCents),
     capRatePct: priceCents ? (noiCents / priceCents) * 100 : 0,
-    cashOnCashPct: investedCents ? (annualCashFlowCents / investedCents) * 100 : 0,
+    cashOnCashPct: allBorrowed ? null : investedCents ? (annualCashFlowCents / investedCents) * 100 : 0,
     onePercentRulePct: priceCents ? (input.monthlyRentCents / priceCents) * 100 : 0,
-    dscr: debtServiceCents > 0 ? noiCents / debtServiceCents : null,
+    dscr: allDebtCents > 0 ? noiCents / allDebtCents : null,
     years: projection.years,
     netSaleProceedsCents: Math.round(projection.netSaleProceedsCents),
     totalProfitCents: Math.round(projection.totalProfitCents),
-    irrPct: projection.irr === null ? null : projection.irr * 100,
+    irrPct: allBorrowed || projection.irr === null ? null : projection.irr * 100,
   };
 }
 
@@ -628,6 +771,7 @@ interface ProjectionBasis {
   debtServiceCents: number;
   investedCents: number;
   financed: boolean;
+  sbloc: SblocYear[];
 }
 
 function project(
@@ -650,7 +794,8 @@ function project(
     }
     const egi = m.effectiveGrossCents * rentMultiplier;
     const opex = m.operatingExpensesCents * expenseMultiplier;
-    const cashFlow = egi - opex - m.debtServiceCents;
+    const line = m.sbloc[y - 1]!;
+    const cashFlow = egi - opex - m.debtServiceCents - line.paymentCents;
     cumulative += cashFlow;
 
     if (m.financed && m.loanCents > 0) {
@@ -667,7 +812,8 @@ function project(
       monthlyRentCents: Math.round(input.monthlyRentCents * rentMultiplier),
       valueCents: Math.round(value),
       loanBalanceCents: Math.round(balance),
-      equityCents: Math.round(value - balance),
+      sblocBalanceCents: Math.round(line.balanceCents),
+      equityCents: Math.round(value - balance - line.balanceCents),
       cashFlowCents: Math.round(cashFlow),
       cumulativeCashFlowCents: Math.round(cumulative),
     });
@@ -675,7 +821,7 @@ function project(
 
   const last = years[years.length - 1]!;
   const netSaleProceedsCents =
-    last.valueCents * (1 - input.sellingCostPct / 100) - last.loanBalanceCents;
+    last.valueCents * (1 - input.sellingCostPct / 100) - last.loanBalanceCents - last.sblocBalanceCents;
   flows[flows.length - 1] = flows[flows.length - 1]! + netSaleProceedsCents;
 
   return {
@@ -721,25 +867,37 @@ export function irr(flows: number[]): number | null {
  */
 function judge(s: ScenarioResult): { verdict: Verdict; verdictLine: string } {
   const monthly = s.monthlyCashFlowCents / 100;
+  // None of your cash in means there is nothing for the 6% test to measure;
+  // the cash flow, already net of what the line costs, is the whole test.
   const coc = s.cashOnCashPct;
+  const cocOk = coc === null || coc >= 6;
 
   if (s.monthlyCashFlowCents < 0) {
     return {
       verdict: "negative",
-      verdictLine: `Loses ${dollars(-monthly)}/mo — the rent doesn't cover the mortgage and expenses.`,
+      verdictLine: `Loses ${dollars(-monthly)}/mo — the rent doesn't cover ${owed(s)}expenses.`,
     };
   }
-  if (s.monthlyCashFlowCents >= 10_000 && coc >= 6) {
+  if (s.monthlyCashFlowCents >= 10_000 && cocOk) {
     return {
       verdict: "profitable",
-      verdictLine: `${dollars(monthly)}/mo cash flow at ${coc.toFixed(1)}% cash-on-cash.`,
+      verdictLine:
+        coc === null
+          ? `${dollars(monthly)}/mo cash flow after paying the credit line, with none of your own cash in.`
+          : `${dollars(monthly)}/mo cash flow at ${coc.toFixed(1)}% cash-on-cash.`,
     };
   }
 
   const weak: string[] = [];
   if (s.monthlyCashFlowCents < 10_000) weak.push(`cash flow only ${dollars(monthly)}/mo (aim for $100+)`);
-  if (coc < 6) weak.push(`${coc.toFixed(1)}% cash-on-cash (aim for 6%+)`);
+  if (coc !== null && coc < 6) weak.push(`${coc.toFixed(1)}% cash-on-cash (aim for 6%+)`);
   return { verdict: "marginal", verdictLine: weak.join(" · ") + "." };
+}
+
+/** The debts a losing deal's rent fails to cover, as the start of a list. */
+function owed(s: ScenarioResult): string {
+  if (s.sblocPaymentCents <= 0) return "the mortgage and ";
+  return s.debtServiceCents > 0 ? "the mortgage, the credit line and " : "the credit line and ";
 }
 
 function dollars(n: number): string {
@@ -821,7 +979,7 @@ export interface UnitCountRow {
   units: number;
   totalCostCents: number;
   monthlyCashFlowCents: number;
-  cashOnCashPct: number;
+  cashOnCashPct: number | null;
   verdict: Verdict;
 }
 
