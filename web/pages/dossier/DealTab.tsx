@@ -19,9 +19,12 @@ import {
   FLOOD_ZONE_ANNUAL_CENTS,
   maxPriceForCashFlow,
   rentNeededForCashFlow,
+  sblocStanding,
   type DealAnalysis,
   type DealInputs,
   type DealScenario,
+  type SblocStanding,
+  type ScenarioResult,
   type UnitsToProfit,
 } from "../../../shared/deal-analysis";
 import { ratesForZip } from "../../../shared/local-rates";
@@ -272,6 +275,18 @@ export function DealTab(): ReactElement {
   const r = scenario === "financed" ? analysis.financed : analysis.cash;
   const other = scenario === "financed" ? analysis.cash : analysis.financed;
 
+  // The credit line, when it is paying for the upfront money.
+  const onLine = inputs.upfrontFunding === "sbloc";
+  const noMortgage = onLine ? "no mortgage" : "all cash";
+  const scenarioName = scenario === "financed" ? "financed" : noMortgage;
+  const line = onLine
+    ? {
+        standing: sblocStanding(priced, r.sblocDrawnCents),
+        ownCash: analyzeDeal({ ...priced, upfrontFunding: "cash" }, scenario)[scenario],
+        rateUp: analyzeDeal({ ...priced, sblocRatePct: priced.sblocRatePct + 2 }, scenario)[scenario],
+      }
+    : null;
+
   const breakEven = maxPriceForCashFlow(priced, 0, scenario);
   const plus100 = maxPriceForCashFlow(priced, 100_00, scenario);
   const plus200 = maxPriceForCashFlow(priced, 200_00, scenario);
@@ -452,7 +467,13 @@ export function DealTab(): ReactElement {
                   color: "var(--ink)",
                 }}
               >
-                {s === "financed" ? "Financed (mortgage)" : "All cash"}
+                {s === "financed"
+                  ? onLine
+                    ? "Mortgage + credit line"
+                    : "Financed (mortgage)"
+                  : onLine
+                    ? "No mortgage"
+                    : "All cash"}
               </button>
             ))}
           </div>
@@ -461,7 +482,7 @@ export function DealTab(): ReactElement {
             <UnitsPanel
               units={units}
               current={inputs.unitCount}
-              scenario={scenario}
+              scenarioName={scenarioName}
               rentNeededPerUnit={rentNeeded}
               color={color}
               onPick={(n) => set("unitCount", n)}
@@ -469,7 +490,7 @@ export function DealTab(): ReactElement {
           )}
 
           <Panel
-            title={`${isBuild ? "What the land is worth paying" : "What it's worth paying"} — ${scenario === "financed" ? "financed" : "all cash"}`}
+            title={`${isBuild ? "What the land is worth paying" : "What it's worth paying"} — ${scenarioName}`}
           >
             <Grid>
               <Stat
@@ -514,17 +535,20 @@ export function DealTab(): ReactElement {
             )}
             <Note>
               {isBuild
-                ? "Solves for the land price holding the units, build cost, rent and loan terms fixed. All cash supports a higher price — switch above to compare."
-                : "Solves for price holding rent, size, insurance and loan terms fixed. A bigger house carries more wind premium, which lowers what you can afford. All cash supports a higher price — switch above to compare."}
+                ? "Solves for the land price holding the units, build cost, rent and loan terms fixed."
+                : "Solves for price holding rent, size, insurance and loan terms fixed. A bigger house carries more wind premium, which lowers what you can afford."}{" "}
+              {onLine
+                ? "The credit line's payments are included."
+                : "All cash supports a higher price — switch above to compare."}
             </Note>
           </Panel>
 
-          <Panel title={`Year one — ${scenario === "financed" ? "financed" : "all cash"}`}>
+          <Panel title={`Year one — ${scenarioName}`}>
             <Grid>
               <Stat
                 label="Monthly cash flow"
                 value={formatCents(r.monthlyCashFlowCents)}
-                note="after all expenses and loan"
+                note={onLine ? "after all expenses, mortgage and credit line" : "after all expenses and loan"}
                 tone={r.monthlyCashFlowCents >= 0 ? "ok" : "bad"}
               />
               <Stat
@@ -535,15 +559,23 @@ export function DealTab(): ReactElement {
               />
               <Stat
                 label="Cash-on-cash"
-                value={`${r.cashOnCashPct.toFixed(1)}%`}
-                note="cash flow ÷ cash invested"
-                tone={r.cashOnCashPct >= 6 ? "ok" : r.cashOnCashPct < 0 ? "bad" : undefined}
+                value={percent(r.cashOnCashPct)}
+                note={r.cashOnCashPct === null ? "none of your own cash is in" : "cash flow ÷ cash invested"}
+                tone={
+                  r.cashOnCashPct === null
+                    ? undefined
+                    : r.cashOnCashPct >= 6
+                      ? "ok"
+                      : r.cashOnCashPct < 0
+                        ? "bad"
+                        : undefined
+                }
               />
               <Stat label="Cap rate" value={`${r.capRatePct.toFixed(1)}%`} note="NOI ÷ price" />
               <Stat
-                label="Total cash invested"
+                label={onLine ? "Your own cash in" : "Total cash invested"}
                 value={formatCents(r.investedCents)}
-                note="down + closing + repairs"
+                note={onLine ? "the rest comes from the credit line" : "down + closing + repairs"}
               />
               <Stat
                 label="After-tax cash flow"
@@ -560,11 +592,15 @@ export function DealTab(): ReactElement {
               <Stat
                 label="DSCR"
                 value={r.dscr === null ? "—" : r.dscr.toFixed(2)}
-                note="NOI ÷ debt (1.25+ ideal)"
+                note={onLine ? "NOI ÷ all debt, line included (1.25+ ideal)" : "NOI ÷ debt (1.25+ ideal)"}
                 tone={r.dscr === null ? undefined : r.dscr >= 1.25 ? "ok" : "bad"}
               />
             </Grid>
           </Panel>
+
+          {line && (
+            <CreditLinePanel inputs={priced} r={r} ownCash={line.ownCash} rateUp={line.rateUp} standing={line.standing} />
+          )}
 
           <Panel title="Where the money goes">
             <div className="kr-scroll-x">
@@ -588,13 +624,19 @@ export function DealTab(): ReactElement {
                   <Row label="Utilities / other" cents={-r.utilitiesCents} />
                   <Row label="NOI" cents={r.noiCents} strong neutral />
                   <Row label="Mortgage (P&I)" cents={-r.debtServiceCents} />
+                  {onLine && (
+                    <Row
+                      label={`Credit line (${inputs.sblocRepayment === "pay_down" ? "P&I" : "interest"})`}
+                      cents={-r.sblocPaymentCents}
+                    />
+                  )}
                   <Row label="Cash flow" cents={r.annualCashFlowCents} strong />
                 </tbody>
               </table>
             </div>
           </Panel>
 
-          <Panel title={`Ten years — ${scenario === "financed" ? "financed" : "all cash"}`}>
+          <Panel title={`Ten years — ${scenarioName}`}>
             <Grid columns={2}>
               <Stat
                 label="Total profit at sale (yr 10)"
@@ -610,13 +652,14 @@ export function DealTab(): ReactElement {
               />
             </Grid>
             <div className="kr-scroll-x" style={{ marginTop: 12 }}>
-              <table style={{ width: "100%", minWidth: 600, borderCollapse: "collapse", fontSize: 13 }}>
+              <table style={{ width: "100%", minWidth: onLine ? 690 : 600, borderCollapse: "collapse", fontSize: 13 }}>
                 <thead>
                   <tr>
                     <Th>Yr</Th>
                     <Th align="right">Rent /mo</Th>
                     <Th align="right">Value</Th>
                     <Th align="right">Loan bal</Th>
+                    {onLine && <Th align="right">Credit line</Th>}
                     <Th align="right">Equity</Th>
                     <Th align="right">Cash flow</Th>
                     <Th align="right">Cumul.</Th>
@@ -629,6 +672,7 @@ export function DealTab(): ReactElement {
                       <Td align="right">{formatCents(y.monthlyRentCents)}</Td>
                       <Td align="right">{formatCents(y.valueCents)}</Td>
                       <Td align="right">{formatCents(y.loanBalanceCents)}</Td>
+                      {onLine && <Td align="right">{formatCents(y.sblocBalanceCents)}</Td>}
                       <Td align="right">{formatCents(y.equityCents)}</Td>
                       <Td align="right" tone={y.cashFlowCents >= 0 ? "ok" : "bad"}>
                         {formatCents(y.cashFlowCents)}
@@ -642,12 +686,16 @@ export function DealTab(): ReactElement {
               </table>
             </div>
             <Note>
-              Equity is value less loan balance. Year 10 assumes you sell and pay selling costs.
+              Equity is value less {onLine ? "the loan and credit line balances" : "loan balance"}. Year 10 assumes you sell and pay selling costs.
+              {onLine && "What is still owed on the credit line is repaid out of that sale. "}
               IRR uses the initial cash out, the annual pre-tax cash flows, and the net sale.
+              {r.irrPct === null && r.sblocDrawnCents > 0 && r.investedCents === 0
+                ? " There is none here because none of the cash up front is yours."
+                : ""}
             </Note>
           </Panel>
 
-          <Panel title="Financed vs all cash">
+          <Panel title={onLine ? "With a mortgage vs without" : "Financed vs all cash"}>
             <div
               style={{
                 display: "grid",
@@ -656,23 +704,36 @@ export function DealTab(): ReactElement {
               }}
             >
               <Compare
-                title="Financed"
+                title={onLine ? "Mortgage + credit line" : "Financed"}
                 r={analysis.financed}
-                better={(analysis.financed.irrPct ?? -Infinity) >= (analysis.cash.irrPct ?? -Infinity)}
+                // Percentage returns stop comparing once the line pays for most
+                // or all of it, so with the line on it is the profit that ranks.
+                better={
+                  onLine
+                    ? analysis.financed.totalProfitCents >= analysis.cash.totalProfitCents
+                    : (analysis.financed.irrPct ?? -Infinity) >= (analysis.cash.irrPct ?? -Infinity)
+                }
+                betterLabel={onLine ? "Higher profit" : "Higher return"}
                 color={color}
               />
               <Compare
-                title="All cash"
+                title={onLine ? "No mortgage" : "All cash"}
                 r={analysis.cash}
-                better={(analysis.cash.irrPct ?? -Infinity) > (analysis.financed.irrPct ?? -Infinity)}
+                better={
+                  onLine
+                    ? analysis.cash.totalProfitCents > analysis.financed.totalProfitCents
+                    : (analysis.cash.irrPct ?? -Infinity) > (analysis.financed.irrPct ?? -Infinity)
+                }
+                betterLabel={onLine ? "Higher profit" : "Higher return"}
                 color={color}
               />
             </div>
             <Note>
-              Leverage usually lifts percentage returns but lowers monthly cash flow, because the
-              mortgage comes out of it. All cash gives more monthly income and more safety, and
-              ties up more capital. You are currently viewing{" "}
-              <strong>{scenario === "financed" ? "financed" : "all cash"}</strong>; the other one
+              {onLine
+                ? "Without a mortgage the credit line covers its share of the whole price, so check that against your limit. "
+                : "Leverage usually lifts percentage returns but lowers monthly cash flow, because the mortgage comes out of it. All cash gives more monthly income and more safety, and ties up more capital. "}
+              You are currently viewing{" "}
+              <strong>{scenarioName}</strong>; the other one
               would be {formatCents(other.monthlyCashFlowCents)}/mo.
             </Note>
           </Panel>
@@ -1024,12 +1085,14 @@ export function DealTab(): ReactElement {
             </Field>
             <Derived label="Down payment" value={formatCents(analysis.financed.downPaymentCents)} />
             <Derived label="Loan amount" value={formatCents(analysis.financed.loanCents)} />
-            <Derived label="Cash needed at closing" value={formatCents(analysis.financed.investedCents)} strong />
+            <Derived label="Cash needed at closing" value={formatCents(analysis.financed.upfrontCapitalCents)} strong />
             <Note>
               Rolling costs in applies your down-payment percentage to price + closing + repairs.
               Real lenders cap this — treat it as a best case.
             </Note>
           </Panel>
+
+          <FundingPanel inputs={inputs} r={r} color={color} patch={patch} />
 
           <Panel title="Income">
             {isBuild ? (
@@ -1314,12 +1377,12 @@ function saveErrorMessage(error: unknown): string {
 function UnitsPanel(props: {
   units: UnitsToProfit;
   current: number;
-  scenario: DealScenario;
+  scenarioName: string;
   rentNeededPerUnit: number | null;
   color: string | null;
   onPick: (units: number) => void;
 }): ReactElement {
-  const { units, current, scenario, color } = props;
+  const { units, current, scenarioName, color } = props;
   const { breakEvenUnits: be, profitableUnits: pro } = units;
   const plural = (n: number): string => `${n} unit${n === 1 ? "" : "s"}`;
 
@@ -1339,7 +1402,7 @@ function UnitsPanel(props: {
   const rows = units.rows.slice(0, shown);
 
   return (
-    <Panel title={`How many units it takes — ${scenario === "financed" ? "financed" : "all cash"}`}>
+    <Panel title={`How many units it takes — ${scenarioName}`}>
       <p style={{ gridColumn: "1 / -1", margin: 0, fontSize: 15, fontWeight: 600 }}>{headline}</p>
       <p style={{ gridColumn: "1 / -1", margin: "4px 0 0", fontSize: 12.5, color: "var(--ink-3)" }}>
         Each unit adds {formatCents(units.marginPerUnitCents)}/mo once the land is paid for.
@@ -1388,7 +1451,7 @@ function UnitsPanel(props: {
                   <Td align="right" tone={row.monthlyCashFlowCents >= 0 ? "ok" : "bad"}>
                     {formatCents(row.monthlyCashFlowCents)}
                   </Td>
-                  <Td align="right">{`${row.cashOnCashPct.toFixed(1)}%`}</Td>
+                  <Td align="right">{percent(row.cashOnCashPct)}</Td>
                   <Td>
                     {mark && (
                       <span className="kr-label" style={{ fontSize: 9, color: "var(--ok)" }}>
@@ -1410,6 +1473,215 @@ function UnitsPanel(props: {
       </Note>
     </Panel>
   );
+}
+
+// ---------------------------------------------------------- the credit line
+
+/**
+ * Who puts up the money the mortgage does not cover, and on what terms.
+ *
+ * Its own panel rather than part of Financing, because it applies with or
+ * without a mortgage: a house bought outright can be bought on the line too.
+ */
+function FundingPanel(props: {
+  inputs: DealInputs;
+  r: ScenarioResult;
+  color: string | null;
+  patch: (change: Partial<DealInputs>) => void;
+}): ReactElement {
+  const { inputs, r, color, patch } = props;
+  const onLine = inputs.upfrontFunding === "sbloc";
+  const standing = sblocStanding(inputs, r.sblocDrawnCents);
+  return (
+    <Panel title="Where the upfront money comes from">
+      <div role="group" aria-label="Where the upfront money comes from" style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+        {(
+          [
+            ["cash", "Your cash"],
+            ["sbloc", "Credit line (SBLOC)"],
+          ] as const
+        ).map(([funding, label]) => (
+          <button
+            key={funding}
+            type="button"
+            aria-pressed={inputs.upfrontFunding === funding}
+            onClick={() => patch({ upfrontFunding: funding })}
+            style={{
+              flex: 1,
+              padding: "9px 12px",
+              borderRadius: 11,
+              fontSize: 13.5,
+              fontWeight: 600,
+              border: `1px solid ${inputs.upfrontFunding === funding ? hero.border(color, 0.45) : "var(--line)"}`,
+              background: inputs.upfrontFunding === funding ? hero.tint(color, 14) : "var(--panel)",
+              color: "var(--ink)",
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {!onLine ? (
+        <Note>
+          The down payment and any closing costs or repairs not in the loan. Switch to the credit
+          line to borrow it against your investments instead of selling them.
+        </Note>
+      ) : (
+        <>
+          <Field label="Share from the line (%)" hint="100 borrows all of it. The rest is your own cash.">
+            <NumericInput
+              value={inputs.sblocSharePct}
+              onChange={(v) => patch({ sblocSharePct: Math.min(100, v) })}
+              maxFractionDigits={2}
+              min={0}
+            />
+          </Field>
+          <Field
+            label="Credit line rate (%)"
+            hint="A placeholder until you enter your quote. Published rates ran about 5.8% to 8.3% in November 2026, lower for bigger lines."
+          >
+            <NumericInput
+              value={inputs.sblocRatePct}
+              onChange={(v) => patch({ sblocRatePct: v })}
+              maxFractionDigits={4}
+              min={0}
+            />
+          </Field>
+          <Field label="Paying it back">
+            <Select
+              value={inputs.sblocRepayment}
+              onChange={(e) => patch({ sblocRepayment: e.target.value as DealInputs["sblocRepayment"] })}
+            >
+              <option value="interest_only">Interest only, repaid when you sell</option>
+              <option value="pay_down">Pay it down from the rent</option>
+            </Select>
+          </Field>
+          {inputs.sblocRepayment === "pay_down" && (
+            <Field label="Years to pay it off">
+              <NumericInput
+                value={inputs.sblocPaydownYears}
+                onChange={(v) => patch({ sblocPaydownYears: Math.min(50, Math.max(1, Math.round(v))) })}
+                maxFractionDigits={0}
+                min={1}
+              />
+            </Field>
+          )}
+          <Money
+            label="Investments pledged"
+            value={inputs.sblocPortfolioCents}
+            onChange={(v) => patch({ sblocPortfolioCents: v })}
+          />
+          <Field
+            label="Lender lends up to (%)"
+            hint="Of what you pledge. Usually 50% to 95%, depending on what you hold."
+          >
+            <NumericInput
+              value={inputs.sblocAdvancePct}
+              onChange={(v) => patch({ sblocAdvancePct: Math.min(100, v) })}
+              maxFractionDigits={2}
+              min={0}
+            />
+          </Field>
+          <Money
+            label="Already borrowed on the line"
+            value={inputs.sblocOtherBalanceCents}
+            onChange={(v) => patch({ sblocOtherBalanceCents: v })}
+          />
+          <Derived label="Upfront money needed" value={formatCents(r.upfrontCapitalCents)} />
+          <Derived label="From the credit line" value={formatCents(r.sblocDrawnCents)} />
+          <Derived label="From your own cash" value={formatCents(r.investedCents)} />
+          <Derived label="Credit line payment / mo" value={formatCents(Math.round(r.sblocPaymentCents / 12))} strong />
+          {standing && <Derived label="Borrowing limit" value={formatCents(standing.limitCents)} />}
+          <Note>
+            Retirement accounts usually can&apos;t be pledged. If you are also taking a mortgage, ask
+            that lender how it treats a borrowed down payment. The interest on what is already
+            borrowed is not charged to this property.
+            {inputs.dealKind === "build" ? " Interest during construction is not counted." : ""}
+          </Note>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/**
+ * What borrowing the upfront money does to the deal.
+ *
+ * Three questions, in the order they matter: does the rent carry the line as
+ * well, does the line stretch to this, and what happens when the rate or the
+ * market moves. The last two are the risks particular to this kind of loan:
+ * the rate floats, and the lender can demand money when the portfolio falls.
+ */
+function CreditLinePanel(props: {
+  inputs: DealInputs;
+  r: ScenarioResult;
+  ownCash: ScenarioResult;
+  rateUp: ScenarioResult;
+  standing: SblocStanding | null;
+}): ReactElement {
+  const { inputs, r, ownCash, rateUp, standing } = props;
+  const earns = ownCash.cashOnCashPct ?? 0;
+  const rate = inputs.sblocRatePct;
+  const over = standing !== null && standing.roomCents < 0;
+  return (
+    <Panel title="The credit line">
+      {r.sblocDrawnCents > 0 && (
+        <p style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 600 }}>
+          {`The upfront money earns ${earns.toFixed(1)}% a year here and the line costs ${rate}%. `}
+          {r.monthlyCashFlowCents >= 0
+            ? "The rent covers the line's payment."
+            : `The rent falls ${formatCents(-r.monthlyCashFlowCents)} a month short of covering everything.`}
+        </p>
+      )}
+      {over && (
+        <p role="alert" style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 600, color: "var(--crit)" }}>
+          This needs {formatCents(-standing.roomCents)} more than the line allows.
+        </p>
+      )}
+      <Grid>
+        <Stat label="Borrowed on the line" value={formatCents(r.sblocDrawnCents)} note={`of ${formatCents(r.upfrontCapitalCents)} needed up front`} />
+        <Stat
+          label="Line payment"
+          value={`${formatCents(Math.round(r.sblocPaymentCents / 12))}/mo`}
+          note={inputs.sblocRepayment === "pay_down" ? `paid off in ${inputs.sblocPaydownYears} years` : "interest only"}
+        />
+        <Stat
+          label="Left on the line"
+          value={standing === null ? "—" : formatCents(Math.max(0, standing.roomCents))}
+          note={standing === null ? "enter the investments you'd pledge" : `of a ${formatCents(standing.limitCents)} limit`}
+          tone={over ? "bad" : undefined}
+        />
+        <Stat
+          label="Market drop before a call"
+          value={standing === null ? "—" : `${standing.dropToCallPct.toFixed(0)}%`}
+          note="how far the investments can fall before the lender can ask for money"
+          tone={standing !== null && standing.dropToCallPct < 20 ? "bad" : undefined}
+        />
+        <Stat
+          label="If the rate rises 2 points"
+          value={`${formatCents(rateUp.monthlyCashFlowCents)}/mo`}
+          note="cash flow; these rates float"
+          tone={rateUp.monthlyCashFlowCents >= 0 ? "ok" : "bad"}
+        />
+        <Stat
+          label="Same deal on your own cash"
+          value={`${formatCents(ownCash.monthlyCashFlowCents)}/mo`}
+          note={`${formatCents(ownCash.totalProfitCents)} 10-yr profit, against ${formatCents(r.totalProfitCents)} on the line`}
+        />
+      </Grid>
+      <Note>
+        Borrowing leaves {formatCents(r.sblocDrawnCents)} of your investments in place. Their growth
+        is not counted here; before tax, it has to beat the line&apos;s {rate}% for borrowing to come
+        out ahead of using your own money. The lender can also call the loan, often with only two
+        or three days to respond.
+      </Note>
+    </Panel>
+  );
+}
+
+/** A percentage, or a dash when there is nothing to take a percentage of. */
+function percent(value: number | null): string {
+  return value === null ? "—" : `${value.toFixed(1)}%`;
 }
 
 // ------------------------------------------------------------------ furniture
@@ -1532,8 +1804,9 @@ function Pct(props: { label: string; value: number; onChange: (pct: number) => v
 
 function Compare(props: {
   title: string;
-  r: { investedCents: number; monthlyCashFlowCents: number; cashOnCashPct: number; irrPct: number | null; totalProfitCents: number };
+  r: { investedCents: number; monthlyCashFlowCents: number; cashOnCashPct: number | null; irrPct: number | null; totalProfitCents: number };
   better: boolean;
+  betterLabel: string;
   color: string | null;
 }): ReactElement {
   const { r } = props;
@@ -1560,13 +1833,13 @@ function Compare(props: {
               color: "var(--ink-2)",
             }}
           >
-            Higher return
+            {props.betterLabel}
           </span>
         )}
       </div>
       <Derived label="Cash invested" value={formatCents(r.investedCents)} />
       <Derived label="Monthly cash flow" value={formatCents(r.monthlyCashFlowCents)} />
-      <Derived label="Cash-on-cash" value={`${r.cashOnCashPct.toFixed(1)}%`} />
+      <Derived label="Cash-on-cash" value={percent(r.cashOnCashPct)} />
       <Derived label="10-yr IRR" value={r.irrPct === null ? "—" : `${r.irrPct.toFixed(1)}%`} />
       <Derived label="10-yr total profit" value={formatCents(r.totalProfitCents)} strong />
     </div>
