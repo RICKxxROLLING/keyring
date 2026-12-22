@@ -1,5 +1,12 @@
 import { useState, type CSSProperties, type ReactElement } from "react";
-import type { DealInputs, DealScenario, ScenarioResult, Verdict } from "../../../shared/deal-analysis";
+import {
+  cashFlowWithGrowth,
+  profitWithGrowth,
+  type DealInputs,
+  type DealScenario,
+  type ScenarioResult,
+  type Verdict,
+} from "../../../shared/deal-analysis";
 import { verdictZones, type VerdictZone } from "../../../shared/deal-zones";
 import { Button } from "../../components/Button";
 import { hero } from "../../components/KeyGlyph";
@@ -54,8 +61,9 @@ function useSteadyRange(value: number, step: number, empty: number): Range {
 }
 
 /** What each stretch of a slider means, in the colours of the verdict above it. */
-const ZONES: Record<Verdict, { label: string; color: string }> = {
-  profitable: { label: "Profitable", color: "var(--ok)" },
+const ZONES: Record<Verdict, { label: string; onLine?: string; color: string }> = {
+  pays_line: { label: "Rent pays the line too", color: "var(--best)" },
+  profitable: { label: "Profitable", onLine: "Profitable with growth", color: "var(--ok)" },
   marginal: { label: "Tight", color: "var(--warn)" },
   negative: { label: "Loses money", color: "var(--crit)" },
 };
@@ -84,8 +92,12 @@ function zoneTrack(zones: VerdictZone[], range: Range): string {
 }
 
 /** The same zones in words, so the colours are never the only way to tell. */
-function ZoneKey(props: { zones: VerdictZone[]; format: (value: number) => string }): ReactElement {
-  const { zones, format } = props;
+function ZoneKey(props: {
+  zones: VerdictZone[];
+  onLine: boolean;
+  format: (value: number) => string;
+}): ReactElement {
+  const { zones, onLine, format } = props;
   const last = zones.length - 1;
   return (
     <ul
@@ -111,13 +123,14 @@ function ZoneKey(props: { zones: VerdictZone[]; format: (value: number) => strin
                 : zone.from === zone.to
                   ? `at ${format(zone.from)}`
                   : `${format(zone.from)} to ${format(zone.to)}`;
+        const { label, onLine: lineLabel, color } = ZONES[zone.verdict];
         return (
           <li key={zone.from} className="kr-tabular" style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span
               aria-hidden="true"
-              style={{ width: 8, height: 8, borderRadius: 999, flex: "none", background: ZONES[zone.verdict].color }}
+              style={{ width: 8, height: 8, borderRadius: 999, flex: "none", background: color }}
             />
-            {`${ZONES[zone.verdict].label} ${where}`}
+            {`${onLine && lineLabel ? lineLabel : label} ${where}`}
           </li>
         );
       })}
@@ -136,6 +149,8 @@ function Slider(props: {
   color: string | null;
   /** Where the deal works along the slider. Null when it has no say in it. */
   zones: VerdictZone[] | null;
+  /** Whether the upfront money is on the credit line, which changes what the zones mean. */
+  onLine: boolean;
   disabled?: boolean;
   onChange: (value: number) => void;
 }): ReactElement {
@@ -180,7 +195,7 @@ function Slider(props: {
         <span>{props.format(min)}</span>
         <span>{props.format(max)}</span>
       </div>
-      {props.zones && <ZoneKey zones={props.zones} format={props.format} />}
+      {props.zones && <ZoneKey zones={props.zones} onLine={props.onLine} format={props.format} />}
     </div>
   );
 }
@@ -205,6 +220,7 @@ export function NumberSliders(props: {
   const rent = inputs[rentKey];
   const asPct = inputs.downPaymentMode === "percent";
   const financed = props.scenario === "financed";
+  const onLine = r.sblocDrawnCents > 0;
 
   const price = useSteadyRange(inputs.priceCents, PRICE_STEP, 1_000_000_00);
   const rents = useSteadyRange(rent, RENT_STEP, 10_000_00);
@@ -230,6 +246,7 @@ export function NumberSliders(props: {
           text={whole(inputs.priceCents)}
           format={whole}
           zones={zonesOf("priceCents", price, PRICE_STEP)}
+          onLine={onLine}
           color={color}
           onChange={(v) => patch({ priceCents: v })}
         />
@@ -247,6 +264,7 @@ export function NumberSliders(props: {
           }
           format={asPct ? (v) => `${v}%` : whole}
           zones={financed ? zonesOf("downPayment", down, downStep) : null}
+          onLine={onLine}
           color={color}
           disabled={!financed}
           onChange={(v) => patch({ downPayment: v })}
@@ -259,6 +277,7 @@ export function NumberSliders(props: {
           text={`${whole(rent)}/mo`}
           format={whole}
           zones={zonesOf(rentKey, rents, RENT_STEP)}
+          onLine={onLine}
           color={color}
           onChange={(v) => patch({ [rentKey]: v })}
         />
@@ -266,14 +285,25 @@ export function NumberSliders(props: {
 
       {/* Repeated from further down so the answer moves next to the thumb that
           is moving it, on a phone above all. */}
-      <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginTop: 14 }}>
-        <Live label="Cash flow/mo" value={whole(r.monthlyCashFlowCents)} good={r.monthlyCashFlowCents >= 0} />
+      <div style={{ display: "grid", gap: 8, gridTemplateColumns: `repeat(${onLine ? 2 : 3}, minmax(0, 1fr))`, marginTop: 14 }}>
+        <Live label={onLine ? "Cash flow/mo, line paid" : "Cash flow/mo"} value={whole(r.monthlyCashFlowCents)} good={r.monthlyCashFlowCents >= 0} />
+        {onLine && (
+          <Live
+            label="With investment growth"
+            value={whole(cashFlowWithGrowth(r))}
+            good={cashFlowWithGrowth(r) >= 0}
+          />
+        )}
         <Live
           label="Cash-on-cash"
           value={r.cashOnCashPct === null ? "—" : `${r.cashOnCashPct.toFixed(1)}%`}
           good={r.cashOnCashPct === null ? undefined : r.cashOnCashPct >= 0}
         />
-        <Live label="10-yr profit" value={whole(r.totalProfitCents)} good={r.totalProfitCents >= 0} />
+        <Live
+          label={onLine ? "10-yr profit, with growth" : "10-yr profit"}
+          value={whole(profitWithGrowth(r))}
+          good={profitWithGrowth(r) >= 0}
+        />
       </div>
 
       {moved && (
@@ -287,8 +317,10 @@ export function NumberSliders(props: {
         </Button>
       )}
       <Note>
-        Green is profitable: $100 a month or more and 6% cash-on-cash. Amber is tight: it covers
-        itself but misses one of those. Red loses money each month. Each bar assumes the other
+        {onLine
+          ? "Blue is best: the rent pays the credit line and still leaves $100 a month and 6% cash-on-cash. Green gets there once your investments' growth is counted against the line, so some of the payment may come out of your pocket. Amber covers itself with growth but misses one of those. Red loses money even with growth."
+          : "Green is profitable: $100 a month or more and 6% cash-on-cash. Amber is tight: it covers itself but misses one of those. Red loses money each month."}{" "}
+        Each bar assumes the other
         numbers stay put, so the colors shift as you drag. Nothing is kept until you save.
         {isBuild || inputs.arvCents !== null
           ? ""

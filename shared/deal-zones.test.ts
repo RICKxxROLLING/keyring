@@ -30,6 +30,7 @@ describe("verdictZones", () => {
 
   it("agrees on the credit line and on a build", () => {
     check({ ...house, upfrontFunding: "sbloc", sblocSharePct: 60 }, "downPayment", down);
+    check({ ...house, upfrontFunding: "sbloc", sblocGrowthPct: 20 }, "priceCents", price);
     const build: DealInputs = { ...house, dealKind: "build", priceCents: 120_000_00, unitCount: 4, unitSqft: 900, rentPerUnitCents: 1_900_00 };
     check(build, "rentPerUnitCents", { min: 950_00, max: 2_850_00, step: 25_00 });
   });
@@ -39,6 +40,13 @@ describe("verdictZones", () => {
       verdictZones(house, "financed", (v) => ({ [key]: v }), range).map((z) => z.verdict);
     expect(order("priceCents", price)).toEqual(["profitable", "marginal", "negative"]);
     expect(order("monthlyRentCents", rent)).toEqual(["negative", "marginal", "profitable"]);
+  });
+
+  it("has a zone above profitable on the credit line, where the rent pays that too", () => {
+    const order = (input: DealInputs): string[] =>
+      verdictZones(input, "financed", (v) => ({ monthlyRentCents: v }), rent).map((z) => z.verdict);
+    expect(order({ ...house, upfrontFunding: "sbloc" })).toEqual(["negative", "marginal", "profitable", "pays_line"]);
+    expect(order(house)).not.toContain("pays_line");
   });
 
   it("moves with the other numbers", () => {

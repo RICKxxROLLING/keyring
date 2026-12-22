@@ -29,6 +29,7 @@ const CAUSES: Record<StressCause, string> = {
   insurance: "higher insurance",
   mortgageRate: "a higher mortgage rate",
   sblocRate: "a higher credit line rate",
+  market: "your investments growing less",
 };
 
 /** Rounded, but never to a certainty it has not earned: 99.9% is not "100%". */
@@ -70,7 +71,7 @@ export function StressTest(props: {
 
   const pass = r.passPct >= barPct;
   const tone = pass ? { fg: "var(--ok)", bg: "var(--ok-fill)" } : { fg: "var(--crit)", bg: "var(--crit-fill)" };
-  const onLine = inputs.upfrontFunding === "sbloc";
+  const { line } = r;
   const swing = (name: string, field: keyof Swings): ReactElement => (
     <Percent label={name} value={swings[field]} onChange={(v) => setSwings({ ...swings, [field]: v })} />
   );
@@ -100,7 +101,7 @@ export function StressTest(props: {
       <div style={{ marginTop: 12 }}>
         <Grid>
           <Stat
-            label="Cash flow, typical"
+            label={line ? "With growth, typical" : "Cash flow, typical"}
             value={`${whole(r.typicalCashFlowCents)}/mo`}
             note={`with bad luck: ${whole(r.badCashFlowCents)}/mo`}
             tone={r.typicalCashFlowCents > 0 ? "ok" : "bad"}
@@ -117,6 +118,29 @@ export function StressTest(props: {
             note={r.mainCause ? `most often from ${CAUSES[r.mainCause]}` : "of futures, in year one"}
           />
           <Stat label="No profit after 10 years" value={share(r.profitFailPct)} note="of futures, sale included" />
+          {line && (
+            <>
+              <Stat
+                label="Passes on rent alone"
+                value={share(line.passInCashPct)}
+                note="of futures, investment growth left out"
+              />
+              <Stat
+                label="Growth covers the interest"
+                value={share(line.growthCoversPct)}
+                note="of futures, over ten years"
+              />
+              <Stat
+                label="Lender could ask for money"
+                value={line.callPct === null ? "—" : share(line.callPct)}
+                note={
+                  line.callPct === null
+                    ? "enter the investments you'd pledge"
+                    : "of futures, in at least one of the ten years"
+                }
+              />
+            </>
+          )}
         </Grid>
       </div>
 
@@ -128,6 +152,9 @@ export function StressTest(props: {
         A future passes when both are positive: the cash flow, and so your return, in year one, and
         the profit after ten years. The deal passes when enough of them do. Bad luck means one
         future in ten is worse.
+        {line
+          ? ` Both count the growth of the investments you borrow against. Each future starts at the ${inputs.sblocGrowthPct}% a year they earn now, settles to ${inputs.sblocGrowthLongRunPct}% by year five, and has good and bad market years along the way.`
+          : ""}
       </Note>
 
       <details style={{ marginTop: 12 }}>
@@ -140,13 +167,15 @@ export function StressTest(props: {
           {swing("Repairs & CapEx (±%)", "repairsPct")}
           {swing("Insurance (±%)", "insurancePct")}
           {scenario === "financed" && swing("Mortgage rate (± points)", "mortgageRatePts")}
-          {onLine && swing("Credit line rate (± points)", "sblocRatePts")}
+          {line && swing("Credit line rate (± points)", "sblocRatePts")}
+          {line && swing("Investments, any one year (± points)", "marketPts")}
           {swing("Yearly growth (± points)", "growthPts")}
         </div>
         <Note>
           Each future starts from your own inputs and moves all of these at random. About two in
           three land within the amounts above, and the rest go further. The starting amounts are
-          round figures, not data for this area. Changes here last until you leave the page.
+          round figures, not data for this area
+          {line ? ", except the investments, which use how far large US company stocks moved from year to year over 1981-2020" : ""}. Changes here last until you leave the page.
         </Note>
       </details>
     </Panel>

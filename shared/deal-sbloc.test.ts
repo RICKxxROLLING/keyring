@@ -12,6 +12,7 @@ import {
   defaultDealInputs,
   maxPriceForCashFlow,
   rentNeededForCashFlow,
+  sblocGrowthPath,
   sblocStanding,
   type DealInputs,
 } from "./deal-analysis.js";
@@ -43,9 +44,18 @@ function deal(over: Partial<DealInputs> = {}): DealInputs {
   };
 }
 
-/** The same deal with the $60,000 down payment on an 8% line. */
+/**
+ * The same deal with the $60,000 down payment on an 8% line. The investments
+ * kept earn nothing unless a test says so, to leave the property's own numbers.
+ */
 function onLine(over: Partial<DealInputs> = {}): DealInputs {
-  return deal({ upfrontFunding: "sbloc", sblocRatePct: 8, ...over });
+  return deal({
+    upfrontFunding: "sbloc",
+    sblocRatePct: 8,
+    sblocGrowthPct: 0,
+    sblocGrowthLongRunPct: 0,
+    ...over,
+  });
 }
 
 describe("upfront money on the credit line", () => {
@@ -98,7 +108,7 @@ describe("upfront money on the credit line", () => {
     expect(a.financed.cashOnCashPct).toBeNull();
     expect(a.financed.irrPct).toBeNull();
     // $311/mo after both loans.
-    expect(a.verdict).toBe("profitable");
+    expect(a.verdict).toBe("pays_line");
     expect(a.verdictLine).toContain("none of your own cash");
   });
 
@@ -201,5 +211,64 @@ describe("plan A against plan B with the line", () => {
     // 800/mo more rent less 3,200/yr interest = 6,400 a year on 40,000.
     expect(c.returnOnExtraPct!).toBeCloseTo(16, 1);
     expect(c.paybackYears!).toBeCloseTo(6.25, 2);
+  });
+});
+
+describe("the growth of the investments not sold", () => {
+  const grows = (pct: number, over: Partial<DealInputs> = {}): DealInputs =>
+    onLine({ sblocGrowthPct: pct, sblocGrowthLongRunPct: pct, ...over });
+
+  it("earns on what is borrowed, beside the cash flow and not in it", () => {
+    const r = analyzeDeal(grows(10)).financed;
+    expect(r.sblocGrowthCents).toBe(6_000_00);
+    expect(r.sblocGrowthTenYearCents).toBe(60_000_00);
+    expect(r.sblocInterestTenYearCents).toBe(48_000_00);
+    const without = analyzeDeal(onLine()).financed;
+    expect(r.annualCashFlowCents).toBe(without.annualCashFlowCents);
+    expect(r.totalProfitCents).toBe(without.totalProfitCents);
+    expect(analyzeDeal(deal()).financed.sblocGrowthTenYearCents).toBe(0);
+  });
+
+  it("goes from today's return to the long-run one by year five", () => {
+    expect(sblocGrowthPath({ sblocGrowthPct: 30, sblocGrowthLongRunPct: 10 })).toEqual([
+      30, 25, 20, 15, 10, 10, 10, 10, 10, 10,
+    ]);
+    // 150 points over ten years, on 60,000.
+    const r = analyzeDeal(onLine({ sblocGrowthPct: 30, sblocGrowthLongRunPct: 10 })).financed;
+    expect(r.sblocGrowthTenYearCents).toBe(90_000_00);
+    expect(r.sblocGrowthCents).toBe(9_000_00);
+  });
+
+  it("shrinks with what is owed, as the interest does", () => {
+    const r = analyzeDeal(grows(8, { sblocRepayment: "pay_down", sblocPaydownYears: 5 })).financed;
+    // The same rate on the same balances: one exactly cancels the other.
+    expect(Math.abs(r.sblocGrowthTenYearCents - r.sblocInterestTenYearCents)).toBeLessThan(100);
+  });
+
+  it("makes a deal profitable, and says what still has to be found in cash", () => {
+    // 8,532.95 - 12,000 = -3,467.05 a year; 10% of 60,000 puts back 6,000.
+    const a = analyzeDeal(grows(10, { sblocRatePct: 20 }));
+    expect(a.verdict).toBe("profitable");
+    expect(a.verdictLine).toBe(
+      "$211/mo counting your investments' growth. In cash, you'd add $289/mo of your own.",
+    );
+    expect(analyzeDeal(grows(6, { sblocRatePct: 20 })).verdict).toBe("marginal");
+    const short = analyzeDeal(grows(5, { sblocRatePct: 20 }));
+    expect(short.verdict).toBe("negative");
+    expect(short.verdictLine).toContain("even counting your investments' growth");
+  });
+
+  it("does not count towards a deal the rent already carries, or one on your own cash", () => {
+    expect(analyzeDeal(grows(10)).verdict).toBe("pays_line");
+    expect(analyzeDeal(deal()).verdict).toBe("profitable");
+  });
+
+  it("decides the line against your own cash", () => {
+    const own = analyzeDeal(deal()).financed;
+    const against = (pct: number) => compareScenarios(own, analyzeDeal(grows(pct)).financed);
+    // 10% earned against 8% paid on 60,000, for ten years.
+    expect(against(10).extraTotalProfitCents).toBeCloseTo(12_000_00, -2);
+    expect(against(10).verdict).toBe("b_better");
+    expect(against(5).verdict).toBe("a_better");
   });
 });

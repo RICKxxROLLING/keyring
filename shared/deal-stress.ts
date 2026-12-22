@@ -11,11 +11,22 @@
 // A future is a pass when both profit and return are positive: the rent leaves
 // money over each month in year one (so cash-on-cash is above zero), and the
 // ten years end ahead, sale included (so the overall return is).
+//
+// On the credit line, the growth of the investments not sold counts towards
+// both, set against the interest the line charges. It starts from what the
+// portfolio earns now and settles to a long-run average, with good and bad years
+// around that, and how often the rent manages without it is reported too.
 import {
   analyzeWithoutIrr,
+  cashFlowWithGrowth,
   expandBuild,
+  growthOnLine,
+  profitWithGrowth,
+  PROJECTION_YEARS,
+  sblocGrowthPath,
   type DealInputs,
   type DealScenario,
+  type YearRow,
 } from "./deal-analysis.js";
 
 /**
@@ -37,9 +48,11 @@ export interface Swings {
   sblocRatePts: number;
   /** Points on each of appreciation, rent and expense growth: ten-year averages. */
   growthPts: number;
+  /** Points on what the investments earn in any one year. */
+  marketPts: number;
 }
 
-/** Round starting figures, not measured ones. The page lets them be changed. */
+/** Round starting figures, not measured ones, but for the last. The page lets them be changed. */
 export const DEFAULT_SWINGS: Swings = {
   rentPct: 5,
   vacancyPts: 3,
@@ -49,17 +62,21 @@ export const DEFAULT_SWINGS: Swings = {
   // Wider than the mortgage's: this rate floats for as long as it is owed.
   sblocRatePts: 1.5,
   growthPts: 1,
+  // One year's swing, not a ten-year average, and measured: the standard
+  // deviation of large US company stocks over 1981-2020 was 16.06 points.
+  marketPts: 16,
 };
 
 export const FUTURES = 1000;
 
 /** What can go wrong in year one, for saying which of them does. */
-export type StressCause = "rent" | "vacancy" | "repairs" | "insurance" | "mortgageRate" | "sblocRate";
+export type StressCause =
+  "rent" | "vacancy" | "repairs" | "insurance" | "mortgageRate" | "sblocRate" | "market";
 
 export interface StressResult {
   /** Percent of futures where both tests are met. */
   passPct: number;
-  /** Percent where year-one cash flow falls short. */
+  /** Percent where year-one cash flow falls short, growth counted. */
   cashFlowFailPct: number;
   /** Percent where the ten years end without a profit. */
   profitFailPct: number;
@@ -71,10 +88,27 @@ export interface StressResult {
   badProfitCents: number;
   /** What most sets the futures short on cash flow apart from the rest; null if too few to say. */
   mainCause: StressCause | null;
+  /** Null when nothing is borrowed on the credit line. */
+  line: LineStress | null;
+}
+
+export interface LineStress {
+  /** Percent of futures that pass on the rent alone, with no help from growth. */
+  passInCashPct: number;
+  /** Percent where the investments earn at least the interest over ten years. */
+  growthCoversPct: number;
+  /**
+   * Percent where the investments fall far enough, at some year's end, that what
+   * is owed passes the lender's limit. Null until a portfolio value is entered.
+   */
+  callPct: number | null;
 }
 
 /** One future, as standard normal draws: 0 is exactly as entered, 1 is one swing up. */
-type Draw = Record<StressCause | "appreciation" | "rentGrowth" | "expenseGrowth", number>;
+type Draw = Record<StressCause | "appreciation" | "rentGrowth" | "expenseGrowth", number> & {
+  /** The investments, year by year. `market` is the ten together, for naming causes. */
+  marketYears: number[];
+};
 
 /** A small seeded generator (mulberry32). */
 function seeded(seed: number): () => number {
@@ -96,17 +130,22 @@ const DRAWS: Draw[] = (() => {
   const random = seeded(20270115);
   const normal = (): number =>
     Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
-  return Array.from({ length: FUTURES }, () => ({
-    rent: normal(),
-    vacancy: normal(),
-    repairs: normal(),
-    insurance: normal(),
-    mortgageRate: normal(),
-    sblocRate: normal(),
-    appreciation: normal(),
-    rentGrowth: normal(),
-    expenseGrowth: normal(),
-  }));
+  return Array.from({ length: FUTURES }, () => {
+    const marketYears = Array.from({ length: PROJECTION_YEARS }, normal);
+    return {
+      marketYears,
+      market: marketYears.reduce((sum, z) => sum + z, 0) / Math.sqrt(PROJECTION_YEARS),
+      rent: normal(),
+      vacancy: normal(),
+      repairs: normal(),
+      insurance: normal(),
+      mortgageRate: normal(),
+      sblocRate: normal(),
+      appreciation: normal(),
+      rentGrowth: normal(),
+      expenseGrowth: normal(),
+    };
+  });
 })();
 
 const atLeast0 = (n: number): number => Math.max(0, n);
@@ -125,6 +164,7 @@ const HURTS: Record<StressCause, 1 | -1> = {
   insurance: 1,
   mortgageRate: 1,
   sblocRate: 1,
+  market: -1,
 };
 
 /** Fewer failures than this say more about luck than about a cause. */
@@ -145,13 +185,18 @@ export function stressTest(
 ): StressResult {
   // Expanded once, so a build's rent and insurance are the whole project's.
   const plan: DealInputs = { ...expandBuild(input), dealKind: "buy" };
-  const { insuranceCents } = analyzeWithoutIrr(plan, scenario);
+  const expected = analyzeWithoutIrr(plan, scenario);
 
   const cashFlows: number[] = [];
   const profits: number[] = [];
   const short: Draw[] = [];
   let passed = 0;
   let unprofitable = 0;
+  let passedInCash = 0;
+  let growthCovered = 0;
+  let called = 0;
+  const line = expected.sblocDrawnCents > 0;
+  const path = sblocGrowthPath(plan);
   for (const z of DRAWS) {
     const repairs = multiplier(swings.repairsPct, z.repairs);
     const rent = atLeast0(1 + (swings.rentPct / 100) * z.rent);
@@ -164,7 +209,8 @@ export function stressTest(
         // undo the rent's own swing so a low rent does not make repairs cheap.
         maintenancePct: rent > 0 ? (plan.maintenancePct * repairs) / rent : 0,
         capexPct: rent > 0 ? (plan.capexPct * repairs) / rent : 0,
-        insuranceAnnualCents: insuranceCents * multiplier(swings.insurancePct, z.insurance),
+        insuranceAnnualCents:
+          expected.insuranceCents * multiplier(swings.insurancePct, z.insurance),
         interestRatePct: atLeast0(plan.interestRatePct + swings.mortgageRatePts * z.mortgageRate),
         sblocRatePct: atLeast0(plan.sblocRatePct + swings.sblocRatePts * z.sblocRate),
         appreciationPct: plan.appreciationPct + swings.growthPts * z.appreciation,
@@ -173,13 +219,20 @@ export function stressTest(
       },
       scenario,
     );
-    const flows = r.monthlyCashFlowCents > 0 && r.monthlyCashFlowCents >= minCashFlowCents;
-    const profits10 = r.totalProfitCents > 0;
+    const growth = line ? investments(plan, path, swings.marketPts, z, r.years) : NO_LINE;
+    const enough = (cents: number): boolean => cents > 0 && cents >= minCashFlowCents;
+    const cashFlow = cashFlowWithGrowth({ ...r, ...growth });
+    const profit = profitWithGrowth({ ...r, ...growth });
+    const flows = enough(cashFlow);
+    const profits10 = profit > 0;
+    if (enough(r.monthlyCashFlowCents) && r.totalProfitCents > 0) passedInCash += 1;
+    if (growth.sblocGrowthTenYearCents >= r.sblocInterestTenYearCents) growthCovered += 1;
+    if (growth.called) called += 1;
     if (flows && profits10) passed += 1;
     if (!flows) short.push(z);
     if (!profits10) unprofitable += 1;
-    cashFlows.push(r.monthlyCashFlowCents);
-    profits.push(r.totalProfitCents);
+    cashFlows.push(cashFlow);
+    profits.push(profit);
   }
 
   const share = (count: number): number => (count / FUTURES) * 100;
@@ -194,7 +247,38 @@ export function stressTest(
     typicalProfitCents: at(profits, 0.5),
     badProfitCents: at(profits, 0.1),
     mainCause: mainCause(short),
+    line: line
+      ? {
+          passInCashPct: share(passedInCash),
+          growthCoversPct: share(growthCovered),
+          callPct: plan.sblocPortfolioCents > 0 ? share(called) : null,
+        }
+      : null,
   };
+}
+
+type Investments = ReturnType<typeof growthOnLine> & { called: boolean };
+
+const NO_LINE: Investments = { sblocGrowthCents: 0, sblocGrowthTenYearCents: 0, called: false };
+
+/** The investments behind the line, through one future's ten years. */
+function investments(
+  plan: DealInputs,
+  path: number[],
+  marketPts: number,
+  z: Draw,
+  years: YearRow[],
+): Investments {
+  // Nothing falls below nothing.
+  const rates = path.map((rate, i) => Math.max(-100, rate + marketPts * z.marketYears[i]!));
+  let value = plan.sblocPortfolioCents;
+  const called = years.some((year, i) => {
+    value *= 1 + rates[i]! / 100;
+    const limit = (value * plan.sblocAdvancePct) / 100;
+    return year.sblocBalanceCents + plan.sblocOtherBalanceCents > limit;
+  });
+  const owed = years.map((year) => year.sblocAverageCents);
+  return { ...growthOnLine(rates, owed), called };
 }
 
 /**
