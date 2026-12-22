@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiClientError, apiDelete, apiGet, apiPut } from "../../lib/api";
 import { useDossier } from "../../lib/dossier-context";
@@ -29,6 +29,8 @@ import {
 } from "../../../shared/deal-analysis";
 import { ratesForZip } from "../../../shared/local-rates";
 import { applyOverrides, diffInputs, type DealOverrides } from "../../../shared/deal-compare";
+import { Derived, Grid, Money, Note, Panel, Stat, Td, Th } from "./DealFurniture";
+import { ComboFinder, NumberSliders } from "./DealCombos";
 import { PlanComparison, PlanSwitch, type PlanB } from "./DealPlans";
 import { UtilityEstimator } from "./UtilityEstimator";
 import { LeaveGuard } from "../../components/LeaveGuard";
@@ -264,6 +266,13 @@ export function DealTab(): ReactElement {
     patch({ [key]: value } as Partial<DealInputs>);
   }
 
+  /** The plan on screen as last saved, for the sliders to go back to. */
+  const savedInputs = saved.data
+    ? editingB
+      ? applyOverrides(saved.data.inputs, saved.data.variant?.overrides ?? {})
+      : saved.data.inputs
+    : null;
+
   const postalCode = dossier.property.postalCode;
   /**
    * `inputs` is what the form shows and edits; `priced` is what the arithmetic
@@ -477,6 +486,24 @@ export function DealTab(): ReactElement {
               </button>
             ))}
           </div>
+
+          <NumberSliders
+            inputs={inputs}
+            saved={savedInputs}
+            scenario={scenario}
+            r={r}
+            color={color}
+            patch={patch}
+          />
+
+          <ComboFinder
+            // A plan has its own price and rent, so its own ranges and result.
+            key={editingB ? "b" : "a"}
+            inputs={priced}
+            scenario={scenario}
+            analysis={analysis}
+            patch={patch}
+          />
 
           {isBuild && units && (
             <UnitsPanel
@@ -1686,112 +1713,6 @@ function percent(value: number | null): string {
 
 // ------------------------------------------------------------------ furniture
 
-function Panel(props: { title: string; children: ReactNode }): ReactElement {
-  return (
-    <section
-      style={{
-        border: "1px solid var(--line)",
-        borderRadius: 14,
-        background: "var(--panel)",
-        padding: "14px 16px 16px",
-      }}
-    >
-      <h3 className="kr-label" style={{ margin: "0 0 10px" }}>
-        {props.title}
-      </h3>
-      {props.children}
-    </section>
-  );
-}
-
-function Grid(props: { children: ReactNode; columns?: number }): ReactElement {
-  return (
-    <div
-      style={{
-        display: "grid",
-        gap: 10,
-        gridTemplateColumns: props.columns
-          ? `repeat(auto-fit, minmax(min(200px, 100%), 1fr))`
-          : "repeat(auto-fit, minmax(min(180px, 100%), 1fr))",
-      }}
-    >
-      {props.children}
-    </div>
-  );
-}
-
-/** A headline figure with the plain-English reason it matters underneath. */
-function Stat(props: {
-  label: string;
-  value: string;
-  note: string;
-  tone?: "ok" | "bad";
-}): ReactElement {
-  return (
-    <div
-      style={{
-        border: "1px solid var(--line)",
-        borderRadius: 12,
-        background: "var(--panel-2)",
-        padding: "10px 12px",
-      }}
-    >
-      <span className="kr-label" style={{ display: "block", fontSize: 9 }}>
-        {props.label}
-      </span>
-      <span
-        className="kr-tabular"
-        style={{
-          display: "block",
-          fontSize: 21,
-          fontWeight: 700,
-          margin: "3px 0 2px",
-          color: props.tone === "ok" ? "var(--ok)" : props.tone === "bad" ? "var(--crit)" : "var(--ink)",
-        }}
-      >
-        {props.value}
-      </span>
-      <span style={{ display: "block", fontSize: 11.5, color: "var(--ink-3)" }}>{props.note}</span>
-    </div>
-  );
-}
-
-/** A number the model worked out, shown beside the inputs that produced it. */
-function Derived(props: { label: string; value: string; strong?: boolean }): ReactElement {
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        gap: 10,
-        padding: "5px 0",
-        fontSize: 13,
-        fontWeight: props.strong ? 700 : 400,
-        color: props.strong ? "var(--ink)" : "var(--ink-2)",
-      }}
-    >
-      <span>{props.label}</span>
-      <span className="kr-tabular">{props.value}</span>
-    </div>
-  );
-}
-
-function Note(props: { children: ReactNode }): ReactElement {
-  return (
-    <p style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.5, color: "var(--ink-3)" }}>
-      {props.children}
-    </p>
-  );
-}
-
-function Money(props: { label: string; value: number; onChange: (cents: number) => void }): ReactElement {
-  return (
-    <Field label={props.label}>
-      <MoneyInput valueCents={props.value} onChange={props.onChange} />
-    </Field>
-  );
-}
-
 function Pct(props: { label: string; value: number; onChange: (pct: number) => void }): ReactElement {
   return (
     <Field label={`${props.label} (%)`}>
@@ -1843,29 +1764,6 @@ function Compare(props: {
       <Derived label="10-yr IRR" value={r.irrPct === null ? "—" : `${r.irrPct.toFixed(1)}%`} />
       <Derived label="10-yr total profit" value={formatCents(r.totalProfitCents)} strong />
     </div>
-  );
-}
-
-function Th(props: { children: ReactNode; align?: "right" }): ReactElement {
-  return (
-    <th className="kr-label" style={{ textAlign: props.align ?? "left", padding: "6px 8px", fontSize: 9 }}>
-      {props.children}
-    </th>
-  );
-}
-
-function Td(props: { children: ReactNode; align?: "right"; tone?: "ok" | "bad" }): ReactElement {
-  return (
-    <td
-      className={props.align === "right" ? "kr-tabular" : undefined}
-      style={{
-        textAlign: props.align ?? "left",
-        padding: "6px 8px",
-        color: props.tone === "ok" ? "var(--ok)" : props.tone === "bad" ? "var(--crit)" : "var(--ink)",
-      }}
-    >
-      {props.children}
-    </td>
   );
 }
 
