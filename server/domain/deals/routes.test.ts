@@ -388,6 +388,8 @@ describe("the credit line on a saved deal", () => {
         sblocPortfolioCents: 900_000_00,
         sblocAdvancePct: 60,
         sblocOtherBalanceCents: 50_000_00,
+        sblocGrowthPct: -8.5,
+        sblocGrowthLongRunPct: 9,
       } as const;
       const url = `/api/properties/${p.id}/deal`;
       const saved = await testApp.app.inject({ method: "PUT", url, headers: user.headers, payload: body(terms) });

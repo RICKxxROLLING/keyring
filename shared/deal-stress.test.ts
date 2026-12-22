@@ -1,10 +1,17 @@
 // shared/deal-stress.test.ts — the pass/fail stress test.
 import { describe, expect, it } from "vitest";
-import { analyzeDeal, analyzeWithoutIrr, defaultDealInputs, type DealInputs } from "./deal-analysis.js";
+import {
+  analyzeDeal,
+  analyzeWithoutIrr,
+  cashFlowWithGrowth,
+  defaultDealInputs,
+  profitWithGrowth,
+  type DealInputs,
+} from "./deal-analysis.js";
 import { DEFAULT_SWINGS, stressTest, type Swings } from "./deal-stress.js";
 
 const house: DealInputs = { ...defaultDealInputs(400_000_00), downPayment: 30, monthlyRentCents: 4_200_00, sqft: 1600 };
-const still: Swings = { rentPct: 0, vacancyPts: 0, repairsPct: 0, insurancePct: 0, mortgageRatePts: 0, sblocRatePts: 0, growthPts: 0 };
+const still: Swings = { rentPct: 0, vacancyPts: 0, repairsPct: 0, insurancePct: 0, mortgageRatePts: 0, sblocRatePts: 0, growthPts: 0, marketPts: 0 };
 const run = (change: Partial<DealInputs> = {}, swings = DEFAULT_SWINGS, min = 0) =>
   stressTest({ ...house, ...change }, "financed", swings, min);
 
@@ -24,15 +31,18 @@ describe("stressTest", () => {
     for (const input of [
       house,
       { ...house, upfrontFunding: "sbloc" as const },
+      { ...house, upfrontFunding: "sbloc" as const, sblocGrowthPct: -20, sblocRepayment: "pay_down" as const, sblocPaydownYears: 5 },
       { ...house, dealKind: "build" as const, priceCents: 120_000_00, unitCount: 4, unitSqft: 900, rentPerUnitCents: 1_900_00 },
     ]) {
       for (const scenario of ["financed", "cash"] as const) {
         const page = analyzeDeal(input, scenario)[scenario];
         const r = stressTest(input, scenario, still);
-        expect(r.typicalCashFlowCents).toBe(page.monthlyCashFlowCents);
-        expect(r.badCashFlowCents).toBe(page.monthlyCashFlowCents);
-        expect(r.typicalProfitCents).toBe(page.totalProfitCents);
-        expect(r.passPct).toBe(page.monthlyCashFlowCents > 0 && page.totalProfitCents > 0 ? 100 : 0);
+        const cash = cashFlowWithGrowth(page);
+        const profit = profitWithGrowth(page);
+        expect(r.typicalCashFlowCents).toBe(cash);
+        expect(r.badCashFlowCents).toBe(cash);
+        expect(r.typicalProfitCents).toBe(profit);
+        expect(r.passPct).toBe(cash > 0 && profit > 0 ? 100 : 0);
       }
     }
   });
@@ -81,5 +91,48 @@ describe("stressTest", () => {
     expect(run(tight, only({ insurancePct: 60, rentPct: 1 })).mainCause).toBe("insurance");
     // Hopeless as entered: no one thing is to blame.
     expect(run({ monthlyRentCents: 1_000_00 }).mainCause).toBeNull();
+  });
+});
+
+describe("the credit line in the stress test", () => {
+  const line = { upfrontFunding: "sbloc" as const, sblocSharePct: 100, sblocPortfolioCents: 400_000_00 };
+
+  it("says nothing about a line that is not used", () => {
+    expect(run().line).toBeNull();
+    expect(run({ sblocGrowthPct: 40 })).toEqual(run());
+  });
+
+  it("passes more often with growth than on the rent alone", () => {
+    const r = run(line);
+    expect(r.line!.passInCashPct).toBeLessThan(r.passPct);
+    expect(run({ ...line, sblocGrowthPct: 0, sblocGrowthLongRunPct: 0 }).passPct).toBeLessThan(r.passPct);
+  });
+
+  it("starts from what the portfolio earns now, which wears off", () => {
+    const { passPct, line: base } = run(line);
+    const down = run({ ...line, sblocGrowthPct: -20 });
+    const up = run({ ...line, sblocGrowthPct: 25 });
+    expect(down.passPct).toBeLessThan(passPct);
+    expect(up.passPct).toBeGreaterThan(passPct);
+    expect(down.line!.growthCoversPct).toBeLessThan(base!.growthCoversPct);
+    // A lasting drop is far worse than a year of one.
+    expect(run({ ...line, sblocGrowthPct: -20, sblocGrowthLongRunPct: 0 }).line!.growthCoversPct).toBeLessThan(
+      down.line!.growthCoversPct,
+    );
+  });
+
+  it("leaves rent alone out of the market's reach", () => {
+    const wild = run(line, { ...DEFAULT_SWINGS, marketPts: 40 });
+    expect(wild.line!.passInCashPct).toBe(run(line).line!.passInCashPct);
+    expect(wild.badProfitCents).toBeLessThan(run(line).badProfitCents);
+  });
+
+  it("counts the futures where the lender could ask for money", () => {
+    const calls = (portfolio: number): number | null => run({ ...line, sblocPortfolioCents: portfolio }).line!.callPct;
+    expect(calls(0)).toBeNull();
+    expect(calls(260_000_00)!).toBeGreaterThan(calls(400_000_00)!);
+    expect(calls(50_000_000_00)).toBe(0);
+    // Already past the limit, before anything falls.
+    expect(calls(1_000_00)).toBe(100);
   });
 });

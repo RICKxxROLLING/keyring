@@ -58,6 +58,32 @@ describe("funding the upfront money from a credit line", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("counts the investments' growth against the interest, everywhere the line shows", async () => {
+    const user = userEvent.setup();
+    renderDeal();
+    await user.click(await screen.findByRole("button", { name: "Credit line (SBLOC)" }));
+    await setValue(user, /^Credit line rate \(%\)/, "7");
+    const panel = screen.getByRole("heading", { name: "The credit line" }).closest("section")!;
+    expect(panel).toHaveTextContent(/which covers the line's/);
+    await setValue(user, /^Your investments earn now/, "-10");
+    await setValue(user, /^Settling to/, "4");
+    expect(panel).toHaveTextContent(/which does not cover the line's/);
+    const stress = screen.getByRole("heading", { name: "Stress test" }).closest("section")!;
+    expect(stress).toHaveTextContent(/starts at the -10% a year they earn now, settles to 4%/);
+  });
+
+  it("gives the sliders a color above green when the rent pays the line too", async () => {
+    const user = userEvent.setup();
+    renderDeal();
+    const rent = await screen.findByRole("slider", { name: "Slide the monthly rent" });
+    expect(rent.parentElement).not.toHaveTextContent(/pays the line/);
+    await user.click(screen.getByRole("button", { name: "Credit line (SBLOC)" }));
+    await setValue(user, /^Purchase price/, "300000");
+    await setValue(user, /^Monthly rent/, "4200");
+    const zones = screen.getByRole("slider", { name: "Slide the monthly rent" }).parentElement!;
+    expect(zones).toHaveTextContent(/Profitable with growth \$.*Rent pays the line too from \$/);
+  });
+
   it("saves the line's terms with the analysis", async () => {
     const user = userEvent.setup();
     let sent: Record<string, unknown> | null = null;
@@ -73,6 +99,8 @@ describe("funding the upfront money from a credit line", () => {
     await setValue(user, /^Credit line rate/, "6.75");
     await user.selectOptions(screen.getByLabelText(/^Paying it back/), "pay_down");
     await setValue(user, /^Years to pay it off/, "7");
+    await setValue(user, /^Your investments earn now/, "-4.5");
+    await setValue(user, /^Settling to/, "9");
     await user.click(screen.getByRole("button", { name: "Save this analysis" }));
     await waitFor(() => expect(sent).not.toBeNull());
     expect(sent).toMatchObject({
@@ -81,6 +109,8 @@ describe("funding the upfront money from a credit line", () => {
       sblocRatePct: 6.75,
       sblocRepayment: "pay_down",
       sblocPaydownYears: 7,
+      sblocGrowthPct: -4.5,
+      sblocGrowthLongRunPct: 9,
     });
   });
 
